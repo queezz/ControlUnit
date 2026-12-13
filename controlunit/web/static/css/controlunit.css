@@ -2043,6 +2043,15 @@ select.quick-select:disabled { cursor: not-allowed; }
   font-size: 0.6rem;            /* what a browser without cq units gets */
   font-size: min(0.68rem, 1.7cqi);
 }
+/* The current box's entry, once the box has answered (4.35.0), is about seven
+   type sizes more (`Ibox -2.39 A` and its dot): measured on a 320px phone
+   with the supply's top-of-range numbers, 1.7cqi left the last entry 10px
+   past the row's edge. 1.5cqi takes the same row back inside it, measured
+   with every value at its widest: 260 of 275px at 320 (4.4px type), 309 of
+   331 at 375, 321 of 345 at 390, and 10.2px type for 10.9 on the 1366
+   laptop; the 0.68rem cap from about 730px of column up is unchanged. Only
+   while the entry is there: a rig with no box keeps the row it had. */
+.fold-readouts:has([data-fold-box]:not([hidden])) { font-size: min(0.68rem, 1.5cqi); }
 
 /* Each ionization gauge's two rows stand under its own name inside the one
    Gauges group: a plain heading, never a second frame. */

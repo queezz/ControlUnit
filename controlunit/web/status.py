@@ -88,6 +88,14 @@ SIDECAR_SERIES = ("Ic", "Uc")
 #: the two equal.
 CATHODE_PEN = "#ff6b35"
 
+#: The current box's own pen, for its readout card, its entry on the folded
+#: line and its row in the Qt window's value browser. An emerald at about
+#: 142 degrees, in the widest gap the page's hues leave (Pd's lime at 88,
+#: Bd's teal at 186), and far from Ip's violet: the box may read the very
+#: wire Ip does, and two pens alike would say the two numbers are one
+#: signal before anyone has shown that they agree.
+CURRENTBOX_PEN = "#33cc6a"
+
 
 def sidecar_epoch(text):
     """Epoch seconds from a sidecar row's own ISO timestamp, or `None`.
@@ -252,6 +260,8 @@ class RigStatus:
         self._last_command = None
         self._kikusui = {"status": "idle"}
         self._kikusui_at = self._clock()
+        self._currentbox = {"status": "idle", "seen": False}
+        self._currentbox_at = self._clock()
         self._behind = 0.0
         # The Pi's own health, as its monitor last read it (`pi_health`):
         # all None until the first reading.
@@ -279,6 +289,35 @@ class RigStatus:
                 result.pop(key, None)
         # The browser needs the run filename, not the host's home directory.
         result["file"] = result.get("file", "").replace("\\", "/").rsplit("/", 1)[-1]
+        return result
+
+    def record_currentbox(self, snapshot):
+        """Copy the current box recorder's snapshot, as the main thread
+        publishes it; no web request reaches the recorder."""
+        with self._lock:
+            self._currentbox = dict(snapshot)
+            self._currentbox_at = self._clock()
+
+    def _read_currentbox(self, now):
+        """The box for a browser: whether it has ever answered, its state,
+        and its current only while that is fresh. A box never seen is
+        `seen: false` and nothing else a page would draw."""
+        source = self._currentbox
+        result = {
+            "seen": bool(source.get("seen")),
+            "status": str(source.get("status") or "idle"),
+            "wire": str(source.get("wire") or ""),
+        }
+        age = source.get("age_s")
+        if age is not None:
+            age += max(0, now - self._currentbox_at)
+        if result["status"] == "ok" and (age is None or age > source.get("stale_after_s", 0)):
+            result["status"] = "stale"
+        if result["status"] == "ok":
+            result["current_a"] = source.get("current_a")
+            result["sample_status"] = str(source.get("sample_status") or "")
+        # The run's file name, never the host's directory.
+        result["file"] = str(source.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1]
         return result
 
     def record_pi(self, reading):
@@ -543,6 +582,7 @@ class RigStatus:
             return {
                 "acquiring": self._acquiring,
                 "kikusui": self._read_kikusui(now),
+                "currentbox": self._read_currentbox(now),
                 "channels": self._channels,
                 "sampling": self._sampling,
                 "dummy": dummy_hardware_loaded(),
@@ -993,4 +1033,7 @@ def state_body(status, version, control=None, fence=None, roster=None):
         "roster": dict(roster) if roster else None,
         "channels": channels,
         "kikusui": snapshot["kikusui"],
+        # The current box: absent until it first answers a reading, and
+        # then a value only while fresh (`RigStatus._read_currentbox`).
+        "currentbox": snapshot["currentbox"],
     }

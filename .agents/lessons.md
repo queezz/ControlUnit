@@ -85,6 +85,16 @@ How this file is kept:
   stable-address sampling. Read every control's x, y and width through
   each state the change creates (fold, unfold, the page's own automatic
   changes), and require them identical.
+- **Pause the page's poll before measuring what you wrote into it.** On
+  2026-12-14 the folded line was measured with test values written into its
+  cells, and the numbers came out inconsistent: the Live page repaints every
+  value and the box entry's visibility once a second, between the write and
+  the measurement. Make `/api/` fetches never resolve for the measurement,
+  then reload.
+- **The in-app browser answers every `confirm()` with Cancel.** The page's
+  Stop asks first, so a Stop pressed there does nothing. Send what the
+  button sends (`POST /api/acquisition/stop`) from the page itself, under the
+  same control.
 
 ## Reaching the rig and the network
 

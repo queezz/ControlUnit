@@ -16,6 +16,8 @@ owner's. Nothing in this file touches the rig.
 
 import os
 
+import time
+
 import pytest
 
 # Before PyQt is imported by anything: these tests draw no window.
@@ -357,6 +359,7 @@ def test_a_slow_kikusui_stop_does_not_block_the_next_run(qt_app, home, monkeypat
     widget = MainApp(qt_app)
     try:
         widget.start_acquisition()
+        first_started = time.time()
         first = widget._kikusui_logger
         assert first is not None
 
@@ -380,6 +383,14 @@ def test_a_slow_kikusui_stop_does_not_block_the_next_run(qt_app, home, monkeypat
         first.thread.join(2)
         assert not first.thread.is_alive()
 
+        # A Start in the first one's second reuses its file names, and the
+        # recorder refuses a file that exists: the same-second restart that
+        # directions still lists, which this test is not about. It passed
+        # only while the assertion below ran before the refusal did (4.35.0
+        # added a step to every Start and it no longer did), so the second
+        # turns first.
+        while int(time.time()) <= int(first_started):
+            time.sleep(0.02)
         widget.start_acquisition()
         second = widget._kikusui_logger
         assert second is not None and second is not first

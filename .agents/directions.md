@@ -52,6 +52,24 @@ holds what is still undecided or unbuilt.
 
 ## Work only queezz can do
 
+- Wire the LabKeeper current box on PIHTI, then tell the rig which wire it
+  is on and how many turns — owner work pending. 4.35.0 reads the box as
+  soon as it answers on the lab network: no file is needed for that (see
+  `docs/hardware/current-box.md`). The wire is your choice at the rig: on
+  the anode lead the box records the anode current no file has today; on
+  the pre-anode lead it is the known current `Ip` has never been calibrated
+  against (Kawabata project's letter `20261209-632ab0c5-3d73e4`). Then, on
+  the Pi, `~/.controlunit/currentbox.yml` gets two lines, for example
+  `wire: anode` and `turns: 2` (with one turn, `turns: 1` doubles the box's
+  amperes), and a session writes the same two facts into
+  `docs/hardware/channel-map.md`, "Read over the LAN". If the box's WiFi
+  does not share the Pi's network, a `host:` line with its numeric address
+  replaces the broadcast. Pulling 4.35.0 onto the Pi waits on your word to
+  push.
+  Done when: a run's Log on the rig says "Current box ... found" with the
+  wire named, and `current_<stamp>.csv` stands beside that run's
+  `cu_<stamp>.csv`.
+
 - Put a series resistor in each ion gauge line at the ADC input, so a
   controller switched off cannot drag the board's upper half with it —
   owner work pending. Read from `cu_20261007_170858.csv` (queezz,
@@ -175,7 +193,11 @@ holds what is still undecided or unbuilt.
     `create_file` opens the ADC file with "w": a Stop and Start inside one
     second would overwrite the run just closed, and the Kikusui recorder
     refuses its file and stops (seen as a rare test flake). Add a suffix
-    when the name exists.
+    when the name exists. 4.35.0 made the flake frequent: an extra step at
+    every Start let the refusal land before
+    `test_a_slow_kikusui_stop_does_not_block_the_next_run` looked, so that
+    test now lets the second turn before its last Start. The current box's
+    file is opened the same way and refuses the same way.
   - **The cathode's recorded drive can lag a press.** After Off or Hold the
     DAC is protected (4.30.0), but the reader may still overwrite its own
     `control_voltage` just after the main thread sets it, so one row's
@@ -978,6 +1000,19 @@ holds what is still undecided or unbuilt.
   below its detection floor (queezz's guess, the MeanWell supply) and Ip
   wants an RC filter on its ADC input; the browser's median smoothing is
   the display-side stopgap.
+
+- The current box's current as a curve beside `Ip` on the Plasma current
+  chart. 4.35.0 shows it as a readout only. A curve would make the
+  calibration comparison a glance, but its legend pill would have to arrive
+  with the box without moving the chart's axis buttons. Build it once the
+  box is wired and its first runs show it is wanted.
+- On this home PC (powerq), `tests/test_qt_acquisition.py` crashes Python
+  with a Windows access violation inside `qt_app.processEvents()` when its
+  tests run in one process (first at
+  `test_hold_hands_the_cathode_to_the_hand_at_the_loop_s_drive`). The
+  4.34.1 tree does the same, and every test passes run on its own
+  (2026-12-14, 47 of 47 both trees). Until it is found, run that file one
+  test per process on this machine; the rest of the suite runs together.
 
 ## Reported, not reproduced
 

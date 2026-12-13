@@ -53,6 +53,18 @@ main thread interrupts and joins this optional recorder. Socket deadlines
 and interruptible waits bound its shutdown; a recorder that has not stopped
 blocks a second telemetry start rather than overlapping files/connections.
 
+From 4.35.0 a second optional recorder, `CurrentBoxLogger`
+(`controlunit/devices/currentbox.py`, owned by
+`MainApp._currentbox_logger`), reads the LabKeeper current box in the same
+shape. It runs its own Python thread, with its own UDP discovery socket,
+HTTP reads and companion CSV. It takes nothing from the application at all.
+Its Log lines cross through `currentbox_message`, a queued Qt signal, and the
+main thread polls its snapshot on the Kikusui's 500 ms display timer. It is
+stopped after the Kikusui recorder, after every hardware worker; a read in
+flight ends within its timeout. A box that never answers leaves this thread
+looking quietly and nothing else (see
+[the current box](../hardware/current-box.md)).
+
 The ADC thread follows monotonic sampling deadlines. Below one second it
 records one scan per period; at one second and above it averages raw scans
 through each window. `STEP` only batches completed rows for delivery to the

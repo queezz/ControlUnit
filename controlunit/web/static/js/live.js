@@ -703,16 +703,67 @@
         }
     }
 
+    /* The LabKeeper current box beside Ip (letter 20261209-632ab0c5-3d73e4).
+       Its card and its entry on the folded line are on the page only once
+       the box has answered a reading since the rig's program started; until
+       then they are absent, and absent is not the same as hidden by a
+       press: no pill brings back a card for a box that is not there
+       (queezz, 2026-12-13: "if it's not running or wired, we don't get noisy
+       errors or empty columns"). Once seen, the card stays and says in its
+       tag why it has no number: the wire it is on while it reads, the box's
+       own word for a bad sample, or stale, lost, searching, stopped. */
+    var BOX_TAGS = {stale: "stale", lost: "lost", searching: "searching",
+        connected: "connected", stopped: "stopped", idle: "stopped",
+        unreachable: "unreachable"};
+
+    function paintCurrentBox(box) {
+        var b = box || {status: "idle"};
+        var card = root.querySelector('.readout[data-box-readout]');
+        var fold = root.querySelector('[data-fold-box]');
+        /* A page that cannot reach the rig leaves the box where it was: it
+           does not know whether the box was ever seen. */
+        if (b.status !== "unreachable" && card) {
+            var seen = b.seen === true;
+            if (seen === card.hasAttribute("data-absent")) {
+                if (seen) card.removeAttribute("data-absent");
+                else { card.setAttribute("data-absent", ""); card.hidden = true; }
+                paintHidden();
+            }
+            if (fold) fold.hidden = !seen;
+        }
+        var number = b.status === "ok" && typeof b.current_a === "number"
+            && isFinite(b.current_a) ? b.current_a : null;
+        var word = b.status === "ok"
+            ? (b.sample_status && b.sample_status !== "ok" ? b.sample_status : b.wire || "")
+            : BOX_TAGS[b.status] || "unavailable";
+        if (card) {
+            card.dataset.lost = b.status === "ok" ? "false" : "true";
+            card.querySelector('[data-role="value"]').innerHTML = valueHtml(number, "A");
+            var note = card.querySelector('[data-role="readout-note"]');
+            if (note) note.textContent = word;
+        }
+        var folded = fold && fold.querySelector('[data-role="fold-value"]');
+        if (folded) folded.textContent = number === null ? "—" : foldValue(number, "A") + " A";
+    }
+
     function pollState() {
         fetch("/api/state", {headers: {Accept: "application/json"}})
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (state) {
-                if (!state) { paintKikusui({status: "unreachable"}); return; }
+                if (!state) {
+                    paintKikusui({status: "unreachable"});
+                    paintCurrentBox({status: "unreachable"});
+                    return;
+                }
                 paintKikusui(state.kikusui);
+                paintCurrentBox(state.currentbox);
                 paintState(state);
                 root.dispatchEvent(new CustomEvent("controlunit:state", {detail: state}));
             })
-            .catch(function () { paintKikusui({status: "unreachable"}); });
+            .catch(function () {
+                paintKikusui({status: "unreachable"});
+                paintCurrentBox({status: "unreachable"});
+            });
     }
 
     // -- charts --------------------------------------------------------------
@@ -1869,11 +1920,14 @@
     var CHIP_NAMES = {voltage_v: "Uc", current_a: "Ic"};
 
     function readoutKey(card) {
-        return card.dataset.readout || card.dataset.cathodeReadout || "";
+        return card.dataset.readout || card.dataset.cathodeReadout || card.dataset.boxReadout || "";
     }
 
+    /* The cards a reader may hide and bring back: every card on the strip
+       but one that is absent, the current box's before it has answered. */
     function readoutCards() {
-        return Array.prototype.slice.call(root.querySelectorAll(".readouts > .readout"));
+        return Array.prototype.slice.call(
+            root.querySelectorAll(".readouts > .readout:not([data-absent])"));
     }
 
     function readoutChip(card, key) {
@@ -1936,7 +1990,8 @@
     }
 
     function setupReadouts() {
-        readoutCards().forEach(function (card) {
+        // Every card, an absent one too: it may arrive while the page is open.
+        Array.prototype.slice.call(root.querySelectorAll(".readouts > .readout")).forEach(function (card) {
             card.addEventListener("click", function () { hideReadout(readoutKey(card)); });
             card.addEventListener("keydown", function (event) {
                 if (event.key !== "Enter" && event.key !== " ") return;

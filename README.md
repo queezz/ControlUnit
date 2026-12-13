@@ -18,6 +18,7 @@ The box exists. It sits in a multi-chamber plasma lab. It is used today.
 | Plasma current PID via galvanically isolated MCP4725 | **live** (Apr 2026) |
 | GPIO sync signal for external loggers (QMS, others) | **live** |
 | Kikusui LAN voltage/current recording | **optional**, timestamped CSV with Qt and full WebUI readouts; [setup](docs/hardware/kikusui-lan.md) |
+| LabKeeper current box over LAN | **optional**, found by discovery, its own CSV beside the run, shown beside Ip only once it answers; not yet wired on PIHTI; [setup](docs/hardware/current-box.md) |
 | Membrane temperature control via MAX6675 + SSR | dormant — migrated to NI/Windows |
 
 Hardware: Raspberry Pi 4 (8 GB) + custom PCB.

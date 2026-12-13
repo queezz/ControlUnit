@@ -22,6 +22,10 @@ from controlunit.devices.kikusui import (
     load_config as load_kikusui_config,
     set_output as set_supply_output,
 )
+from controlunit.devices.currentbox import (
+    CurrentBoxLogger,
+    load_config as load_currentbox_config,
+)
 
 import readsettings
 from striphtmltags import strip_tags
@@ -37,6 +41,7 @@ from controlunit.web.status import (
     BEHIND_SECONDS,
     CATHODE_PEN,
     RigStatus,
+    CURRENTBOX_PEN,
     sidecar_epoch,
     stale_after,
     dummy_hardware_loaded,
@@ -282,6 +287,8 @@ class MainApp(QtCore.QObject, UIWindow):
 
     sigAbortWorkers = QtCore.pyqtSignal()
     kikusui_message = QtCore.pyqtSignal(str)
+    # The current box's Log lines, from its recorder's own thread.
+    currentbox_message = QtCore.pyqtSignal(str)
     # An uncaught error's Log line, from a worker thread: queued, so the Log
     # is written here, on the thread it belongs to (`note_uncaught`).
     uncaught_elsewhere = QtCore.pyqtSignal(str)
@@ -307,6 +314,15 @@ class MainApp(QtCore.QObject, UIWindow):
         # recorder's end so a press with none running can still say it.
         self._kikusui_lost_since = None
         self.kikusui_message.connect(self._kikusui_said)
+        self._currentbox_logger = None
+        # Whether the current box has answered a reading since the program
+        # started: the one thing that puts it on a screen. A box that never
+        # answered leaves no row in the value browser and no card on the web
+        # page (queezz, 2026-12-13: "if it's not running or wired, we don't
+        # get noisy errors or empty columns").
+        self._currentbox_seen = False
+        self._currentbox_snapshot = {"status": "idle"}
+        self.currentbox_message.connect(self.log_message)
         self.pi_health_report.connect(self._pi_health_reported)
         self._uncaught_repeats = _Repeats(UNCAUGHT_REPEAT_SECONDS)
         self.uncaught_elsewhere.connect(self._uncaught_said)
@@ -1324,11 +1340,14 @@ class MainApp(QtCore.QObject, UIWindow):
             self.__app, self.pi, self.workers["ADC"]["worker"]
         )
         self._start_kikusui_logging()
+        self._start_currentbox_logging()
 
     def _refresh_kikusui_display(self):
         if self._kikusui_logger is not None:
             self._publish_kikusui(self._kikusui_logger.snapshot())
             self._remember_lost_since()
+        if self._currentbox_logger is not None:
+            self._publish_currentbox(self._currentbox_logger.snapshot())
 
     def _remember_lost_since(self):
         """Copy the recorder's last LOST time; None once the LAN came BACK."""
@@ -1407,7 +1426,67 @@ class MainApp(QtCore.QObject, UIWindow):
             values.append([self.graph.pens[label]["color"], label, v,
                            label in Graph.SCREEN_PROMINENT])
         values.extend(self._cathode_readouts())
+        # The current box fills the third row's free cell, so its coming
+        # moves nothing already on the dock.
+        values.extend(self._currentbox_readouts())
         self.control_dock.update_current_values(values)
+
+    def _publish_currentbox(self, snapshot):
+        """The box's newest reading to the value browser and the web view,
+        and whether it has ever answered, which only ever turns on."""
+        snapshot = dict(snapshot or {"status": "idle"})
+        if snapshot.get("found"):
+            self._currentbox_seen = True
+        snapshot["seen"] = self._currentbox_seen
+        self._currentbox_snapshot = snapshot
+        self.web_status.record_currentbox(snapshot)
+        if self._currentbox_seen:
+            self._render_value_browser()
+
+    def _currentbox_readouts(self):
+        """The box's current for the value browser, once it has answered:
+        a number while the reading is fresh and its sample good, a dash
+        otherwise. Nothing at all before the box has ever answered."""
+        snapshot = getattr(self, "_currentbox_snapshot", None) or {}
+        if not getattr(self, "_currentbox_seen", False):
+            return []
+        amps = snapshot.get("current_a") if snapshot.get("status") == "ok" else None
+        return [[CURRENTBOX_PEN, "Ibox", amps, True, ".3f"]]
+
+    def _start_currentbox_logging(self):
+        """The current box, if there is one: it is looked for quietly, and
+        a box that is not there says nothing and writes nothing."""
+        previous = self._currentbox_logger
+        if previous is not None:
+            if previous.thread.is_alive():
+                self.log_message("Current box recording unavailable: the previous recorder is still stopping")
+                return
+            self._currentbox_logger = None
+        try:
+            config = load_currentbox_config()
+        except Exception as error:  # noqa: BLE001 -- a wrong file is said once, and acquisition goes on.
+            self.log_message(f"Current box not looked for: currentbox.yml not read ({error})")
+            return
+        if not config.enabled:
+            return
+        try:
+            logger = CurrentBoxLogger(config, self.savepaths["ADC"], self.currentbox_message.emit)
+            logger.start()
+            self._currentbox_logger = logger
+        except Exception as error:  # noqa: BLE001 -- optional telemetry cannot prevent acquisition.
+            self.log_message(f"Current box not looked for: {error}")
+
+    def _stop_currentbox_logging(self):
+        """After the hardware, like the Kikusui recorder: a LAN reader never
+        holds up the outputs' way to zero."""
+        logger = getattr(self, "_currentbox_logger", None)
+        if logger is None:
+            return
+        if logger.stop():
+            self._currentbox_logger = None
+            self._publish_currentbox(logger.snapshot())
+        else:
+            self.log_message("Current box recorder is still stopping; the next run will not read it")
 
     def _start_kikusui_logging(self):
         """Optional telemetry; a missing/broken LAN must not stop manual acquisition."""
@@ -1551,6 +1630,7 @@ class MainApp(QtCore.QObject, UIWindow):
                 self._publish_kikusui({"status": "idle"})
             else:
                 self.log_message("Kikusui recorder is still stopping; new telemetry start blocked")
+        self._stop_currentbox_logging()
 
     def terminate_indicator_thread(self):
         if hasattr(self, "indicator_led"):

@@ -346,6 +346,16 @@ measured, and a readout with a baseline held says `zeroed` beside its name.
     one I need"). A switch beside its own curve needs no hunting, and the
     choice is still remembered per browser.
 
+    **The current box beside Ip.** From 4.35.0 the strip has a ninth card,
+    **Current box**, right after `Ip`, with `Ibox` after `Ip` on the folded
+    line, in `CURRENTBOX_PEN` (`controlunit/web/status.py`). It is
+    rendered with `data-absent` and `hidden` until the box has answered a
+    reading since the program started (`/api/state`'s `currentbox.seen`).
+    An absent card is not a hidden one: `readoutCards()` leaves it out, so no
+    pill offers it back. Once seen it is an ordinary card, and its tag says the
+    wire or why there is no number. Details are on
+    [the current box](../hardware/current-box.md) page.
+
     **The plasma panel's two axes.** `Ic` joined `Ip` there on the owner's
     ask (2026-09-15: *"We need to add cathode current to the current plot.
     So it'll be obvious when plasma is on… Is it the Hall sensor drifting or

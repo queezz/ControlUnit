@@ -1,3 +1,28 @@
+## 4.35.0 — 2026-12-14
+
+queezz, passing on the Kawabata project's letter (`20261209-632ab0c5-3d73e4`):
+"integrate the current box. But gently. So if it's not running or wired, we
+don't get noisy errors or empty columns."
+
+- **The LabKeeper current box is read over the LAN.** At each Start the rig
+  looks for it by LabKeeper discovery (UDP `labkeeper?` to port 4189, every
+  30 s until one answers), then reads `/api/reading` each second. It only
+  reads: it never starts a run on the box or sets its clock.
+- **A box that is not there leaves nothing.** No Log line, no file, no
+  column, no card, no dock row. `~/.controlunit/currentbox.yml` is optional:
+  `wire`, `turns`, a numeric `host`, a `box` id, or `enabled: false`.
+- **Its own file.** `current_<stamp>.csv` beside the run, opened at its first
+  reading, on the ADC file's clock (each sample's box time moved by the
+  measured offset between the two clocks), with the box's own sample number,
+  time and raw count. Outages, restarts, gaps and scale changes are one row
+  and one Log line each.
+- **Beside Ip.** Once the box has answered, a **Current box** card sits right
+  after Ip on the Live and Control pages, with `Ibox` on the folded line, and
+  `Ibox` fills the free cell on the Control dock. The card's tag names the
+  wire, or says `lost`, `stale`, `searching` or `stopped`. While the box's
+  entry is on the folded line, its type is 1.5cqi instead of 1.7cqi, so the
+  row still fits a 320px phone.
+
 ## 4.34.1 — 2026-11-18
 
 - **The Charts row no longer moves.** queezz, with three screenshots of

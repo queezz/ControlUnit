@@ -138,6 +138,17 @@ The [noise investigation](../diagnostics/2026-09-19-hall-sensor-noise.md)
 explains why the supply was added. Filters and longer baseline windows are
 separate work; reassess noise with the newly wired reference first.
 
+## Read over the LAN
+
+Two instruments are read over the lab network rather than by the ADC. Each
+writes its own companion file beside the run's `cu_<stamp>.csv`, on the
+same clock; neither adds a column to the ADC file.
+
+| Name | Signal | Instrument, wire and file |
+|------|--------|---------------------------|
+| `Uc`, `Ic` | Cathode supply's own voltage and current | Kikusui PWR401L over SCPI, `kikusui_<stamp>.csv`; see [Kikusui over LAN](kikusui-lan.md). |
+| `Ibox` | Current through the current box's Hall head | LabKeeper current box, a LEM HO 6-P with the wire through its aperture, `current_<stamp>.csv`; see [the current box](current-box.md). **Wire: not yet wired** (the anode lead or the pre-anode lead, queezz's choice at the rig). **Turns: 2 nominal**, the box's own assumption; with one turn the rig doubles its amperes when `currentbox.yml` says `turns: 1`. Write the wire and the turns here once it is in. |
+
 ## DAC outputs
 
 | Device | Signal | Notes |

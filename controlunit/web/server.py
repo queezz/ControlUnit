@@ -33,6 +33,7 @@ from controlunit.web import neighbours as neighbourhood
 from controlunit.web import roster as people_list
 from controlunit.web.status import (
     CATHODE_PEN,
+    CURRENTBOX_PEN,
     MAX_POINTS,
     RigStatus,
     SERVICE,
@@ -446,6 +447,7 @@ def create_app(
         actor = command_desk.clean_actor(request.cookies.get(ACTOR_COOKIE))
         actor_options = [(command_desk.clean_actor(name), name) for name in people.names()]
         actor_label = next((label for value, label in actor_options if value == actor), actor)
+        state = page_state()
         return render_template(
             "live.html",
             active="live",
@@ -458,11 +460,13 @@ def create_app(
             panels=PANELS,
             pen_colour=dict(CURVE_PENS),
             cathode_pen=CATHODE_PEN,
+            box_pen=CURRENTBOX_PEN,
+            box_seen=bool(state["currentbox"]["seen"]),
             right_axis=RIGHT_AXIS,
             plasma_scales=PLASMA_SCALES,
             default_plasma_scale=DEFAULT_PLASMA_SCALE,
             presets=PRESETS,
-            state=page_state(),
+            state=state,
             sections=SECTIONS,
             gases=GASES,
             zero_channels=ZERO_CHANNELS,

@@ -35,6 +35,12 @@
                 <span class="fold-line fold-readouts">
                     {% for name, colour in pens %}
                     <span class="fold-readout" data-fold-readout="{{ name }}" style="--pen: {{ colour }}"><b>{{ name }}</b> <span class="mono" data-role="fold-value">—</span></span>
+                    {% if name == "Ip" %}
+                    {# The current box beside Ip, only once it has answered:
+                       a box that is not there takes no room on a line that
+                       has a phone to fit on. #}
+                    <span class="fold-readout" data-fold-box style="--pen: {{ box_pen }}"{% if not box_seen %} hidden{% endif %}><b>Ibox</b> <span class="mono" data-role="fold-value">—</span></span>
+                    {% endif %}
                     {% endfor %}
                     <span class="fold-units" data-role="fold-units"></span>
                     {# The cathode supply's two numbers ride the same line, in
@@ -86,6 +92,30 @@
                 <span class="readout-value mono" data-role="value">—</span>
                 <span class="readout-unit mono" data-role="unit"></span>
             </div>
+            {% if name == "Ip" %}
+            {# The LabKeeper current box, beside the Ip it can check: a Hall
+               head on the anode or pre-anode lead, read over the LAN
+               (letter 20261209-632ab0c5-3d73e4). The same card as every
+               other: its name, one tag (the wire it is on while it reads,
+               otherwise why there is no number), the unit, the digits.
+
+               It is absent, `hidden` and out of the hide-and-show pills,
+               until the box has answered a reading since the rig's program
+               started (queezz, 2026-12-13: "if it's not running or wired,
+               we don't get noisy errors or empty columns"). After that it
+               stays, with a dash and a word, so a box that went quiet is
+               told apart from one that was never there. #}
+            <div class="readout" data-box-readout="Ibox" style="--pen: {{ box_pen }}"
+                 role="button" tabindex="0" aria-pressed="true"{% if not box_seen %} data-absent hidden{% endif %}>
+                <span class="sr-only">Hide</span>
+                <span class="readout-cap">
+                    <span class="readout-name">Current box</span>
+                    <span class="readout-note" data-role="readout-note"></span>
+                </span>
+                <span class="readout-value mono" data-role="value">—</span>
+                <span class="readout-unit mono">A</span>
+            </div>
+            {% endif %}
             {% endfor %}
 
             {# The cathode supply's measured voltage and current are two more

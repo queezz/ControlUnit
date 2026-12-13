@@ -112,7 +112,12 @@ function instrument(cardRoom, parts) {
             return fold ? folded[fold[1]] || null : null;
         },
         querySelectorAll(selector) {
-            if (selector === '.readouts > .readout') return [...Object.values(cards), ...Object.values(cathode)];
+            /* Every card, and every card but an absent one (the current
+               box's before it has answered); this page has no absent card,
+               so both are the same set. */
+            if (selector === '.readouts > .readout'
+                || selector === '.readouts > .readout:not([data-absent])')
+                return [...Object.values(cards), ...Object.values(cathode)];
             return selector === '[data-channel]' ? Object.values(buttons) : [];
         }
     };

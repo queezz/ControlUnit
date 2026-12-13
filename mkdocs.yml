@@ -95,5 +95,6 @@ nav:
       - Channel Map: hardware/channel-map.md
       - Cathode Control: hardware/cathode-control.md
       - Kikusui over LAN: hardware/kikusui-lan.md
+      - Current box over LAN: hardware/current-box.md
   - Ecosystem:
       - Related Projects: ecosystem/related-projects.md
