@@ -122,3 +122,49 @@ changed in those repositories.
   still to send.
 
 agent: claude
+
+## Deployed, 18:47 (a later session, on Katsura main)
+
+queezz: "push new version with Current box to the rig. Rig is working, but
+nothing is happening, so you can restart."
+
+- **Gates again, on this machine.** 913 tests, and all 47 of
+  `test_qt_acquisition.py` in one process with no crash here; `mkdocs build
+  --strict`. Pushed `49070f9..0e555f6`.
+- **Before.** `/api/health` "acquiring 11 channels at 0.1 Hz", no outputs,
+  `operating.state` measuring. The run was `cu_20261209_181718.csv`
+  (297 MB, five days at 10 s), with control held by a student from `.8`
+  since 2026-12-09 18:17.
+- **Stop.** A script from the Pi's `/tmp` (it removed itself and its cookie
+  jar) sent SIGTERM. The Log ends "Control released (acquisition stopped)"
+  and "Program closing: SIGTERM ...; the run was stopped first, outputs to
+  zero", and the old file's last row is whole. **But the launcher wrote
+  "exited with status 139"**, a segmentation fault, where every earlier
+  graceful stop wrote 143. It came after the graceful path had finished,
+  so the order held. It is in directions under "Reported, not reproduced".
+- **Pull.** `pull --ff-only` to `0e555f6`, and `compileall` was clean.
+- **Restart.** `x-terminal-emulator -e ~/Desktop/aktest.sh` on `:0`, as
+  the desktop shortcut does. It answered as 4.35.0 "idle, not recording",
+  and the Log said "Restored from the last run: Pd Torr 1e-6, Pu2 off,
+  sampling 10 s".
+- **Recording again.** Take over from the Pi, then start. The new run is
+  `cu_20261214_184707.csv` at 10 s. The roster holds two entries under
+  queezz's name, so the bare name the old recipe used was refused
+  (identify 400). The script went on and started the run as `127.0.0.1`.
+  - **Second take-over: wrong entry.** It used the entry that matches his
+    handle here, one he has never used at the rig. The rig's Log keeps
+    that line as it was written.
+  - **Third, on his "Start as LAN".** At 20:27, control was taken as the
+    entry his own presses carry, through the Pi's LAN address
+    `10.249.254.21`.
+  - The run went on unbroken (601 samples by then).
+- **The box.** `/api/state` gives `currentbox` `seen: False`, `status:
+  searching`, no file. The served page carries the card `data-absent
+  hidden`. The Log has no box line and `cudata` no `current_` file. That
+  is the gentle absence the change promised, on the rig.
+- **Kikusui.** Telemetry LOST eleven seconds in: the supply is off.
+
+The rig runs 4.35.0, recording at 10 s, no outputs, searching quietly for a
+box that is not yet wired.
+
+agent: claude

@@ -101,6 +101,26 @@ How this file is kept:
 - **The Pi is reached from the PowerShell tool.** Windows OpenSSH has the
   key; Git Bash's `ssh` does not. Run `ssh -o BatchMode=yes pihti
   '<command>'`, which fails at once instead of waiting at a prompt.
+- **On Katsura main, reach the Pi with `ssh -F NUL pi@10.249.254.21`.**
+  There `~/.ssh/config` inherits Modify for a Codex sandbox group from the
+  profile folder, and OpenSSH refuses the whole file ("Bad owner or
+  permissions"). Skipping the file and naming the address works with the
+  same key (2026-12-14). Changing the folder's permissions is queezz's
+  call, since the sandbox may need them.
+- **After a deploy, take control as the roster entry queezz's own presses
+  carry, through the Pi's LAN address.**
+  - **The name.** The roster holds two entries under his name, and the
+    bare name is refused at identify. Read which entry he uses from the
+    rig's Log, in the "took control" lines from his own machine. Never
+    pick one because it matches his handle here. On 2026-12-14 a session
+    did, and took control under an entry he has never used at the rig.
+  - **The address.** Post to `http://10.249.254.21:4187` from the Pi, not
+    to `127.0.0.1`. queezz, 2026-12-14: "Why is it localhost? Start as
+    LAN."
+  - **The script.** The word comes from the Pi's own `fence.txt`, inside
+    the script. Stop when identify does not answer 200.
+  - **Names stay out of git.** A person's name or roster entry never goes
+    into a log or lesson here: the repository is public.
 - **On the lab network, look things up one at a time.** On 2026-11-16 the
   permission layer refused a sweep of the subnet for a port; do not work
   around that refusal. From the Pi, `getent hosts <name>.local`,

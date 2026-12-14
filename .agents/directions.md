@@ -64,8 +64,8 @@ holds what is still undecided or unbuilt.
   amperes), and a session writes the same two facts into
   `docs/hardware/channel-map.md`, "Read over the LAN". If the box's WiFi
   does not share the Pi's network, a `host:` line with its numeric address
-  replaces the broadcast. Pulling 4.35.0 onto the Pi waits on your word to
-  push.
+  replaces the broadcast. The rig runs 4.35.0 since 2026-12-14 18:47 and
+  is already looking for the box.
   Done when: a run's Log on the rig says "Current box ... found" with the
   wire named, and `current_<stamp>.csv` stands beside that run's
   `cu_<stamp>.csv`.
@@ -1015,6 +1015,18 @@ holds what is still undecided or unbuilt.
   test per process on this machine; the rest of the suite runs together.
 
 ## Reported, not reproduced
+
+- The program crashed (status 139, a segmentation fault) after its graceful
+  stop on 2026-12-14 18:46:58. The 4.34.1 program had run five days. Its
+  Log's last line is the stop's own: "the run was stopped first, outputs to
+  zero". So the order held, and the crash came in the teardown after it.
+  Every earlier graceful stop on the rig wrote 143. The only other trace in
+  that life's stderr is a pyqtgraph dock drop that failed
+  (`DockDrop.dropEvent`: `'NoneType' object has no attribute 'moveDock'`).
+  A dock dropped where pyqtgraph had no area may have left it holding a
+  dead one. That is a guess, not a finding. If a stop ends in 139 again,
+  check that life's stderr for the same drop. A drag of a dock to the
+  window's edge, then a stop, may reproduce it off-rig.
 
 - The Pirani reads below the rig's own Pu (queezz, 2026-10-07 17:43:
   "The pfeiffer reads 7.7e-4, while our ADC shows 8.5e-4. And all are
