@@ -47,9 +47,27 @@ RETRY_SECONDS = 0.5
 COMPLAIN_EVERY_SECONDS = 30.0
 
 #: The plasma-current loop's gains: millivolts of cathode drive per ampere
-#: of error, and per ampere-second. Almost purely integral, as it has been
-#: since the loop was written.
-PID_GAINS = (30.0, 40.0, 0.0)
+#: of error, and per ampere-second. 4.36.0 lowered them from (30, 40)
+#: after the argon/deuterium run of 2026-12-17. For about 40 of its 80
+#: minutes Ip swung between 0.72 A and the preanode supply's limit (2.4 A
+#: on the Hall scale) every 5 s. Fitted to that evening's drive and Ip, the
+#: discharge answers the drive about 1 s late through about 1 s of
+#: filament heating, 0.04 to 0.08 A/mV at its steepest. (30, 40) has a gain
+#: margin of 0.5 to 0.7 against it, so it rings, at 4.9 to 5.2 s as the rig
+#: did. (10, 5) has a gain margin of 2.6 to 3.2 and a phase margin of 70 to
+#: 90 degrees. The needed drive drifts about 3.5 mV/min, which an integral
+#: of 5 follows about 0.01 A behind.
+#: `.agents/log/2026-12-17-softer-pid.md` has the fit and the simulations.
+PID_GAINS = (10.0, 5.0, 0.0)
+
+#: How fast the loop may move the cathode drive while it regulates, in
+#: mV/s. It is not what keeps the loop stable; it is what keeps a moment
+#: from moving the drive far. On 2026-12-17 at 18:17:42 a missed read and
+#: an arc took Ip to 0.4 A for under a second, and the loop answered with
+#: 61 mV in one step: twenty seconds of swinging between the supply's limit
+#: and 0.3 A. At 5 mV/s the same arc moves it by about 7 mV. The walk with
+#: no discharge (`UNLIT_RAMP_MV_PER_S`) and the takeover are not bound by it.
+DRIVE_SLEW_MV_PER_S = 5.0
 
 #: The range the loop may command, in millivolts: all of the cathode DAC.
 DRIVE_LIMITS_MV = (0.0, 5000.0)
@@ -77,6 +95,14 @@ UNLIT_CEILING_MV = 1900.0
 #: and is not the plasma going out.
 LIT_ABOVE_A = 0.1
 UNLIT_AFTER_S = 2.0
+
+#: How long the loop keeps holding its drive after the cathode supply's
+#: output comes back on, while nothing reads lit: the filament is heating
+#: again. Fitted to 2026-12-17, the discharge answers the drive about 2 s
+#: late even at temperature, and walking at once relit it 80 to 140 mV high
+#: in a review's simulation; holding 5 s, about twice that, took most of it
+#: away. A guess from that model, not a measurement of a cold filament.
+REHEAT_S = 5.0
 
 #: How much of the setpoint a discharge must carry before its drive is the
 #: one a lost discharge is held at. Lit (above `LIT_ABOVE_A`) is enough to
@@ -116,6 +142,9 @@ class ADC(DeviceThread):
     set_plasma_current = QtCore.pyqtSignal(float)
     # The drive the main thread is holding by hand, in mV: the loop is off.
     set_manual_drive = QtCore.pyqtSignal(float)
+    # The cathode supply's own output, on or off, as its LAN link last read
+    # it fresh; the main thread sends it only while the telemetry is fresh.
+    set_supply_output = QtCore.pyqtSignal(bool)
     # The gauge's channel name, then the setting: each ionization gauge has
     # its own mode and exponent, set from its own selector.
     set_ig_mode_signal = QtCore.pyqtSignal(str, int)
@@ -208,6 +237,13 @@ class ADC(DeviceThread):
         #: engaged lit at; None while it has had neither. What a discharge
         #: that goes out keeps.
         self._lit_drive = None
+        #: Whether the cathode supply last said its output was off. Only a
+        #: fresh reading moves it: a LAN that goes quiet leaves the last
+        #: word standing, and a rig with no link never sets it.
+        self._supply_output_off = False
+        #: When the loop last stopped holding for the supply's output, while
+        #: it still waits for the filament to heat (`REHEAT_S`); else None.
+        self._reheat_from = None
         self.prep_pid()
         self._read_failures = 0
         self._failing_since = None
@@ -227,6 +263,9 @@ class ADC(DeviceThread):
         )
         self.set_manual_drive.connect(
             self._set_manual_drive, type=QtCore.Qt.DirectConnection
+        )
+        self.set_supply_output.connect(
+            self._set_supply_output, type=QtCore.Qt.DirectConnection
         )
         self.set_ig_mode_signal.connect(
             self.set_ig_mode, type=QtCore.Qt.DirectConnection
@@ -495,6 +534,7 @@ class ADC(DeviceThread):
         # rather than after the two seconds an arc is forgiven for.
         self._unlit_since = None if lit else self._pid_clock() - self.unlit_after
         self._loop_state = None
+        self._reheat_from = None
         self._lit_drive = start if lit else None
         origin = "the drive already held" if held >= self.cold_start_mv else "a cold start"
         reading = "unavailable" if measured is None else f"{measured:.3f} A"
@@ -516,6 +556,18 @@ class ADC(DeviceThread):
         self.prep_pid()
         self.control_voltage = float(millivolts)
 
+    @QtCore.pyqtSlot(bool)
+    def _set_supply_output(self, on):
+        """The cathode supply's own output, as its telemetry last read it.
+
+        While it is off the loop holds its drive (`plasma_current_control`).
+        On 2026-12-17 at 18:40:15 the output went off with the PID on; the
+        loop saw no discharge and walked the drive from 1520 mV to its
+        1900 mV ceiling, where it sat for five minutes, ready to put about
+        16 A into a cold filament the moment the output came back.
+        """
+        self._supply_output_off = not on
+
     def reset_current_control(self):
         self.prep_pid()
         self.set_cathode_current(0)
@@ -531,6 +583,7 @@ class ADC(DeviceThread):
             limits=DRIVE_LIMITS_MV,
             sample_time=self.sampling_time * self.STEP,
             clock=self._pid_clock,
+            slew=DRIVE_SLEW_MV_PER_S,
         )
 
     def prep_pid(self):
@@ -552,7 +605,19 @@ class ADC(DeviceThread):
         if not math.isfinite(self.plasma_current_converted):
             return  # Hold the command; never feed a missing reference to PID.
         measured = self.plasma_current_converted - self.zero_ip
-        if self._discharge_lit(measured):
+        if self._supply_output_off:
+            # The filament is not powered, so the current says nothing about
+            # the drive: hold it, as through an arc, until the supply says
+            # its output is on. The lit/unlit clock keeps time meanwhile, so
+            # a discharge that went out with the supply is not called lit
+            # when the output comes back.
+            self._discharge_lit(measured)
+            output = self.pid.hold(measured)
+            state = "supply off"
+        elif self._reheating(measured):
+            output = self.pid.hold(measured)
+            state = "reheat"
+        elif self._discharge_lit(measured):
             if measured > self.lit_above:
                 output = self.pid(measured)
                 # Only a discharge substantially there sets the drive a
@@ -592,6 +657,22 @@ class ADC(DeviceThread):
                 output,
                 self.plasma_current_converted - self.zero_ip,
             )
+    def _reheating(self, measured):
+        """Whether the filament is still heating after the supply's output
+        came back on: for `REHEAT_S` after the hold for it ended, while
+        nothing reads lit. A walk begun at once (2026-12-17 review) put
+        the drive 80 to 140 mV past where the discharge relit."""
+        now = self._pid_clock()
+        if self._loop_state == "supply off":
+            self._reheat_from = now
+        if self._reheat_from is None:
+            return False
+        if measured > self.lit_above or now - self._reheat_from >= REHEAT_S:
+            self._reheat_from = None
+            return False
+        self._discharge_lit(measured)  # the lit/unlit clock keeps time
+        return True
+
     def _discharge_lit(self, measured):
         """Whether there is a discharge for the loop to regulate.
 
@@ -612,7 +693,25 @@ class ADC(DeviceThread):
         if state == self._loop_state:
             return
         previous, self._loop_state = self._loop_state, state
-        if state == "lit":
+        if previous == "supply off" and state != "reheat":
+            self.send_message.emit(
+                f"Plasma current PID: cathode supply output on; going on from"
+                f" {output:.0f} mV"
+            )
+        if state == "reheat":
+            self.send_message.emit(
+                f"Plasma current PID: cathode supply output on; holding"
+                f" {output:.0f} mV for up to {REHEAT_S:g} s while the filament"
+                " heats"
+            )
+        elif state == "supply off":
+            self.send_message.emit(
+                f"<font color='red'>Plasma current PID: cathode supply output"
+                f" off</font>; holding the drive at {output:.0f} mV, not walking"
+                " it up, until the supply's LAN link reads the output on"
+                " again. Turn the PID off to take the cathode by hand"
+            )
+        elif state == "lit":
             if previous is not None:
                 self.send_message.emit(
                     f"Plasma current PID: discharge lit at {output:.0f} mV; regulating"

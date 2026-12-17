@@ -1,3 +1,34 @@
+## 4.36.0 — 2026-12-17
+
+queezz, after the pihti-log session's analysis of Mizuno's argon/deuterium
+run of 2026-12-17 (vault note "Ip oscillations under the PID 2026-12-17"),
+asked whether the swing can be fixed in code, and said "Start it". Not
+deployed: the deploy is queezz's.
+
+- **A slower PID.** `PID_GAINS` is (10, 5, 0), down from (30, 40, 0). For
+  about 40 of that run's 80 minutes Ip swung between 0.72 A and the
+  preanode supply's limit every 5 s. Fitted to the recorded drive and Ip,
+  the discharge answers after about 1 s of dead time and 1 s of filament
+  heating, 0.04 to 0.08 A/mV at its steepest. Against that the old gains
+  had a gain margin of 0.5 to 0.7 and ring at 4.9 to 5.2 s, as the rig
+  did. The new ones have 2.6 to 3.2 and 70 to 90° of phase margin, hold
+  every fitted state within 0.03 A and follow the evening's 3.5 mV/min
+  drift. The cost is pace: 20 to 40 s to make up 100 mV.
+- **The drive moves at most 5 mV/s while the loop regulates.** The arc of
+  18:17:42 (one missed read, then 0.4 A for under a second) moved the old
+  loop's drive 61 mV in one step and set the discharge swinging for twenty
+  seconds; replayed against the fitted discharge, it now moves the drive
+  about 7 mV and Ip is back within 0.1 A in 3 s. The integral does not
+  pile up behind the slew. The walk with no discharge and the takeover are
+  unchanged.
+- **With the cathode supply's own output off, the loop holds its drive.**
+  At 18:40:15 the output went off with the PID on, and the loop walked the
+  drive from 1520 mV to its 1900 mV ceiling and kept it there for five
+  minutes. Now, while the Kikusui's fresh telemetry says its output is
+  off, the loop holds and says so in red. When the supply reads on again
+  it holds up to 5 s more while the filament heats, then goes on. A LAN
+  that goes quiet changes nothing.
+
 ## 4.35.0 — 2026-12-14
 
 queezz, passing on the Kawabata project's letter (`20261209-632ab0c5-3d73e4`):

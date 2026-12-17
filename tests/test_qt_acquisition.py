@@ -488,6 +488,33 @@ def test_kikusui_display_clears_numbers_on_loss(qt_app, home):
     finally:
         widget.abort_all_threads()
 
+def test_the_supply_s_own_output_reaches_the_reader_only_while_fresh(qt_app, home):
+    """The reader's loop holds its drive while the supply says its output is
+    off (2026-12-17, 18:40:15: it walked the drive up to its ceiling). Only a
+    fresh reading says so: a LAN that goes quiet, a stale snapshot or a
+    press's own row tells the reader nothing, and the last word stands."""
+    from types import SimpleNamespace
+
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    told = []
+    try:
+        # No run: nobody to tell, and nothing goes wrong.
+        widget._publish_kikusui({"status": "ok", "voltage_v": 0.0, "current_a": 0.0, "output_on": 0})
+        reader = SimpleNamespace(set_supply_output=SimpleNamespace(emit=told.append))
+        widget.workers = {"ADC": {"worker": reader}}
+        widget._publish_kikusui({"status": "ok", "voltage_v": 0.0, "current_a": 0.0, "output_on": 0})
+        widget._publish_kikusui({"status": "unavailable"})
+        widget._publish_kikusui({"status": "stale"})
+        widget._publish_kikusui({"status": "output_on", "output_on": 1})
+        widget._publish_kikusui({"status": "dummy", "voltage_v": 0.0, "current_a": 0.0, "output_on": 1})
+        assert told == [False, True]
+    finally:
+        widget.workers = {}
+        widget.abort_all_threads()
+
+
 def test_the_cathode_curve_is_recorded_only_from_a_fresh_sidecar_row(qt_app, home):
     """The `Ic` curve the Live page draws is fed here, on the main thread,
     from the recorder's own snapshot (owner ask 2026-09-15, "we need to add

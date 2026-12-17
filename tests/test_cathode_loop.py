@@ -13,6 +13,11 @@ from controlunit.devices import adc as adc_module
 from controlunit.devices.cathode_loop import CathodeLoop
 from test_adc_average import qt_app, home, worker  # noqa: F401 -- shared fixtures
 
+#: The reader's own gains and slew, so a test says what the loop does with
+#: whatever they are, not with the numbers of the day it was written.
+KP, KI, _ = adc_module.PID_GAINS
+SLEW = adc_module.DRIVE_SLEW_MV_PER_S
+
 
 class Clock:
     def __init__(self):
@@ -84,6 +89,95 @@ def test_the_integral_stops_at_the_limits_and_comes_back_at_once():
         assert pid(-0.1) <= 5000.0
     clock.advance(0.3)
     assert pid(1.0) < 5000.0                # the first step with the error reversed
+
+
+# MARK: the slew
+#
+# 2026-12-17 at 18:17:42: one missed read, then an arc held Ip at 0.4 A for
+# under a second, and the loop answered with 61 mV in a single step. The
+# discharge went to the preanode supply's limit and back for twenty
+# seconds. A regulating step now moves the drive by no more than the slew.
+
+
+def slewed(clock, setpoint=1.5, slew=5.0, sample_time=0.04):
+    """The rig's loop at 0.01 s sampling, which steps on every ~0.05 s row."""
+    return CathodeLoop(10, 5, 0, setpoint=setpoint, sample_time=sample_time,
+                       clock=clock, slew=slew)
+
+
+def test_a_slewed_loop_moves_the_drive_no_faster_than_its_slew():
+    clock = Clock()
+    pid = slewed(clock)
+    pid.engage(2000.0, 1.5)
+    commands = [2000.0]
+    for _ in range(40):                     # two seconds of half the setpoint
+        clock.advance(0.05)
+        commands.append(pid(0.75))
+    steps = [b - a for a, b in zip(commands, commands[1:])]
+    assert max(steps) <= 5.0 * 0.05 + 1e-9
+    # The proportional kick (7.5 mV) is slewed out first, at the slew's
+    # whole pace; the integral then carries on at its own (3.75 mV/s).
+    assert commands[30] == pytest.approx(2000.0 + 5.0 * 1.5, abs=1e-6)
+    assert commands[-1] == pytest.approx(2007.5 + 3.75 * 0.5, abs=0.1)
+
+
+def test_held_back_the_drive_moves_at_the_slew_not_slower():
+    """An integral faster than the slew (5 mV/A s on 1.2 A is 6 mV/s) still
+    moves the drive at the whole slew, and the integral follows the drive
+    rather than running ahead of it."""
+    clock = Clock()
+    pid = slewed(clock)
+    pid.engage(2000.0, 0.3)
+    for _ in range(200):                    # ten seconds
+        clock.advance(0.05)
+        last = pid(0.3)
+    assert last == pytest.approx(2000.0 + 5.0 * 10.0, abs=1e-6)
+    clock.advance(0.05)                     # the setpoint reached at once:
+    assert pid(1.5) <= last                 # nothing piled up behind the slew
+
+
+def test_an_arc_the_slew_held_back_leaves_the_drive_where_it_was():
+    """The arc's proportional kick is not wound into the integral, and once
+    it has passed it does not come back as a kick the other way."""
+    clock = Clock()
+    pid = slewed(clock)
+    pid.engage(2000.0, 1.5)
+    for _ in range(20):
+        clock.advance(0.05)
+        pid(1.5)
+    commands = []
+    for _ in range(15):                     # 0.75 s at 0.37 A
+        clock.advance(0.05)
+        commands.append(pid(0.37))
+    assert max(commands) - 2000.0 <= 5.0 * 0.75 + 1e-9
+    for _ in range(200):                    # the discharge back where it was
+        clock.advance(0.05)
+        commands.append(pid(1.5))
+    assert commands[-1] == pytest.approx(2000.0, abs=1e-6)
+    assert min(commands) >= 2000.0 - 1e-9
+
+
+def test_after_a_stalled_read_one_step_moves_a_second_of_slew_at_most():
+    """The reader retries a failed bus for as long as it is down, and the
+    loop's next step sees the whole gap. It moves the drive by a second's
+    slew, never by the gap's."""
+    clock = Clock()
+    pid = slewed(clock)
+    pid.engage(2000.0, 1.5)
+    clock.advance(30.0)
+    assert pid(0.5) == pytest.approx(2000.0 + 5.0 * 1.0)
+
+
+def test_a_slow_sample_time_is_slewed_over_the_whole_step():
+    """At 10 s sampling the loop steps every 10 s: its slew is a step's,
+    not a second's."""
+    clock = Clock()
+    pid = slewed(clock, sample_time=10.0)
+    pid.engage(2000.0, 1.5)
+    clock.advance(10.0)
+    assert pid(1.0) == pytest.approx(2000.0 + 10 * 0.5 + 5 * 0.5 * 10.0)
+    clock.advance(10.0)
+    assert pid(0.0) == pytest.approx(2030.0 + 5.0 * 10.0)
 
 
 # MARK: the reader that holds it
@@ -251,10 +345,10 @@ def test_when_the_plasma_lights_the_loop_carries_on_from_where_the_walk_was(driv
     worker.plasma_current_control()
     assert worker.commands[-1] == pytest.approx(walked_to, abs=6.0)
     assert "discharge lit at" in worker.messages[-1]
-    # And from there it regulates: 0.3 A of error is 12 mV a second.
+    # And from there it regulates at the integral's pace on 0.3 A of error.
     before = worker.commands[-1]
     after = run(worker, clock, 3.1, 0.20)
-    assert after - before == pytest.approx(40 * 0.3 * 3.1, abs=1.0)
+    assert after - before == pytest.approx(KI * 0.3 * 3.1, abs=1.0)
 
 
 def test_an_arc_is_not_the_plasma_going_out(driven):
@@ -289,12 +383,16 @@ def test_a_plasma_that_goes_out_keeps_the_drive_it_was_lit_at(driven):
     assert "holding the cathode at 2200 mV" in worker.messages[-1]
     assert not any("ceiling" in line for line in worker.messages)
     # It stays there, and when it lights again the loop regulates from there.
-    # (The proportional term answers the current appearing: 30 mV/A of it.)
+    # The proportional term answers the current appearing (KP mV/A of it),
+    # at no more than the slew allows.
     run(worker, clock, 60.0, 0.0)
     assert worker.commands[-1] == pytest.approx(lit_at, abs=0.01)
     run(worker, clock, 0.31, 1.40)
     assert "discharge lit at" in worker.messages[-1]
-    assert worker.commands[-1] == pytest.approx(lit_at - 30 * 1.40, abs=2.0)
+    assert worker.commands[-1] == pytest.approx(lit_at - SLEW * 0.31, abs=0.01)
+    # Slewed down to the proportional answer, then on at the integral's pace.
+    answered = run(worker, clock, 3.1, 1.40)
+    assert answered == pytest.approx(lit_at - KP * 1.40 + KI * 0.10 * 0.31 * 11, abs=0.5)
 
 
 def test_the_seconds_a_discharge_reads_nothing_do_not_wind_the_drive_up(driven):
@@ -360,7 +458,7 @@ def test_a_flickering_discharge_never_raises_the_drive_a_lost_one_keeps(driven):
     for _ in range(60):                        # 0.15 A, then nothing, and again
         run(worker, clock, 0.62, 0.15)
         run(worker, clock, 0.62, 0.0)
-    assert max(worker.commands) > lit_at + 500  # regulating on it winds up
+    assert max(worker.commands) > lit_at + 50   # regulating on it winds up
     after = run(worker, clock, 120.0, 0.0)     # then gone
     assert after == pytest.approx(lit_at, abs=0.01)
     assert "holding the cathode at 2100 mV" in worker.messages[-1]
@@ -375,7 +473,7 @@ def test_a_weak_discharge_never_raises_the_drive_a_lost_one_keeps(driven):
     hold(worker, 0.30)
     worker.set_plasma_current.emit(1.50)
     wound = run(worker, clock, 60.0, 0.30)
-    assert wound > 4000
+    assert wound > 2200                        # 4887 mV with the gains before 4.36.0
     after = run(worker, clock, 600.0, 0.0)     # ten minutes with nothing lit
     assert after == pytest.approx(2000.0, abs=0.01)
     assert worker._loop_state == "lost"
@@ -389,9 +487,137 @@ def test_half_the_setpoint_is_where_a_discharge_counts_as_there(driven, current,
     worker.set_plasma_current.emit(1.50)
     run(worker, clock, 3.0, 1.5)               # kept: about 2000 mV
     wound = run(worker, clock, 30.0, current)  # below the setpoint: winds up
-    assert wound > 2300
+    assert wound > 2030
     after = run(worker, clock, 30.0, 0.0)
     if kept:
         assert after == pytest.approx(wound, abs=0.01)
     else:
         assert after == pytest.approx(2000.0, abs=1.0)
+
+
+
+def test_the_reader_s_loop_is_slewed(driven):
+    worker, _ = driven
+    assert worker.pid.slew == SLEW
+    worker.set_manual_drive.emit(1800.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.5)
+    assert worker.pid.slew == SLEW
+
+
+# MARK: the supply's own output off
+#
+# 2026-12-17 at 18:40:15 the Kikusui's output went off with the PID on. The
+# loop saw no discharge and walked the drive from 1520 mV to its 1900 mV
+# ceiling, and held it there until the PID was turned off at 18:45:59:
+# about 16 A into a cold filament had the output come back on.
+
+
+def test_with_the_supply_off_the_loop_holds_and_never_walks_up(driven):
+    worker, clock = driven
+    worker.set_manual_drive.emit(1520.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.50)
+    regulated = run(worker, clock, 3.0, 1.5)
+    worker.set_supply_output.emit(False)
+    held = run(worker, clock, 330.0, 0.0)       # 18:40:15 to 18:45:59
+    assert held == pytest.approx(regulated, abs=0.01)
+    assert max(worker.commands) == pytest.approx(regulated, abs=0.01)
+    said = [line for line in worker.messages if "supply output off" in line]
+    assert len(said) == 1
+    assert f"holding the drive at {regulated:.0f} mV" in said[0]
+    assert not any("walking the drive up" in line or "ceiling" in line
+                   for line in worker.messages)
+
+
+def test_engaged_with_the_supply_off_the_loop_does_not_walk(driven):
+    worker, clock = driven
+    worker.set_supply_output.emit(False)
+    cold(worker, clock, 1.5)
+    after = run(worker, clock, 60.0, 0.0)
+    assert after == pytest.approx(adc_module.COLD_START_MV, abs=0.01)
+    assert "supply output off" in worker.messages[-1]
+
+
+def test_with_the_supply_on_again_the_loop_goes_on_from_its_held_drive(driven):
+    worker, clock = driven
+    worker.set_supply_output.emit(False)
+    cold(worker, clock, 1.5)
+    run(worker, clock, 30.0, 0.0)
+    worker.set_supply_output.emit(True)
+    said = len(worker.messages)
+    heating = run(worker, clock, 4.65, 0.0)       # held while the filament heats
+    assert heating == pytest.approx(adc_module.COLD_START_MV, abs=0.01)
+    assert worker.messages[said:] == [
+        "Plasma current PID: cathode supply output on; holding 1000 mV for up"
+        " to 5 s while the filament heats"
+    ]
+    walked = run(worker, clock, 3.1, 0.0)          # then the walk, at its own pace
+    assert "no discharge; walking the drive up at 25 mV/s" in worker.messages[-1]
+    assert walked == pytest.approx(adc_module.COLD_START_MV + 25.0 * 0.31 * 8, abs=0.5)
+
+
+def test_only_the_supply_saying_on_ends_the_hold(driven):
+    """A link that goes quiet sends nothing: the last word stands."""
+    worker, clock = driven
+    worker.set_manual_drive.emit(1520.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.50)
+    run(worker, clock, 3.0, 1.5)
+    worker.set_supply_output.emit(False)
+    worker.set_supply_output.emit(False)        # said again: one line
+    held = run(worker, clock, 60.0, 0.0)
+    assert run(worker, clock, 60.0, 0.0) == held
+    assert sum("supply output off" in line for line in worker.messages) == 1
+
+
+def test_a_supply_that_says_on_changes_nothing(driven):
+    worker, clock = driven
+    worker.set_supply_output.emit(True)
+    worker.set_manual_drive.emit(2000.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.50)
+    run(worker, clock, 3.0, 1.5)
+    run(worker, clock, 30.0, 0.0)
+    assert "discharge lost" in worker.messages[-1]
+
+
+def test_a_discharge_that_went_out_with_the_supply_is_not_called_lit_after(driven):
+    """The supply read off while Ip still showed the discharge (the
+    filament cools for about a second after an Off press). Minutes later
+    the output comes back with nothing lit: the Log must not say lit."""
+    worker, clock = driven
+    worker.set_manual_drive.emit(2200.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.50)
+    lit_at = run(worker, clock, 3.0, 1.5)
+    worker.set_supply_output.emit(False)
+    run(worker, clock, 0.62, 1.2)              # still glowing as the word arrives
+    run(worker, clock, 120.0, 0.0)
+    worker.set_supply_output.emit(True)
+    said = len(worker.messages)
+    resumed = run(worker, clock, 0.31, 0.0)
+    assert resumed == pytest.approx(lit_at, abs=0.01)
+    run(worker, clock, 6.0, 0.0)               # the filament heats; nothing lights
+    assert not any("discharge lit" in line for line in worker.messages[said:])
+    assert "discharge lost" in worker.messages[-1]
+    assert worker.commands[-1] == pytest.approx(lit_at, abs=0.01)
+
+
+def test_a_discharge_that_relights_as_the_filament_heats_is_taken_from_the_held_drive(driven):
+    """Argon regulated below the 1900 mV ceiling. Walking up the moment the
+    output came back relit it 80 to 140 mV high in the review's simulation;
+    held while the filament heats, the loop takes it from where it was."""
+    worker, clock = driven
+    worker.set_manual_drive.emit(1745.0)
+    hold(worker, 1.5)
+    worker.set_plasma_current.emit(1.50)
+    lit_at = run(worker, clock, 3.0, 1.5)
+    worker.set_supply_output.emit(False)
+    run(worker, clock, 30.0, 0.0)
+    worker.set_supply_output.emit(True)
+    heating = run(worker, clock, 2.48, 0.0)
+    assert heating == pytest.approx(lit_at, abs=0.01)
+    relit = run(worker, clock, 0.31, 1.40)
+    assert "discharge lit at" in worker.messages[-1]
+    assert abs(relit - lit_at) <= SLEW * 0.31 + 1e-6

@@ -47,7 +47,10 @@ runs in a Python thread alongside them. It owns its read-only TCP socket
 and separate run CSV; its only input from the application is a copy of the
 locked `RigStatus` setpoints. Messages cross to the main thread through
 `kikusui_message`, a queued Qt signal. It never touches a widget or a hardware
-worker. ADC delivery does not wait for LAN reads, and telemetry continues
+worker. The main thread, which copies its snapshot every 500 ms, passes the
+supply's own output on or off to the reader while the snapshot is fresh
+(`ADC.set_supply_output`, a DirectConnection like the setpoint's), and the
+reader's loop holds its drive while the output is off (4.36.0). ADC delivery does not wait for LAN reads, and telemetry continues
 through an ADC retry. The hardware workers and GPIO shut down before the
 main thread interrupts and joins this optional recorder. Socket deadlines
 and interruptible waits bound its shutdown; a recorder that has not stopped
@@ -166,7 +169,7 @@ flowchart LR
         APPEND["append raw + converted rows\nplain bounded buffers"]
         STEP_G{"buffer length\n>= STEP ?"}
         PID_G{"Ip setpoint\n≠ 0 ?"}
-        PID_CALC["CathodeLoop\nP 30  I 40 mV per A\noutput 0–5000 mV\nengages from the held drive"]
+        PID_CALC["CathodeLoop\nP 10  I 5 mV per A\nslewed 5 mV per s\noutput 0–5000 mV\nengages from the held drive"]
     end
 
     subgraph MFC_SIDE["DAC8532 worker  —  QThread"]

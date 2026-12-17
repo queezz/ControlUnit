@@ -5,6 +5,43 @@ holds what is still undecided or unbuilt.
 
 ## Decisions waiting on queezz
 
+- Should the plasma-current PID's gains be settable from the Control page
+  (or from `settings.yml`), or stay a constant in the code? — the owner's
+  call, asked 2026-12-17. 4.36.0 lowered `PID_GAINS` in
+  `controlunit/devices/adc.py` from (30, 40) to (10, 5) and added a 5 mV/s
+  slew (`DRIVE_SLEW_MV_PER_S`), both constants; nothing calls
+  `update_pid_coefficients`, and the page was deliberately not given them.
+  Stakes: settable gains let a run be retuned without a deploy, and let
+  anyone at the Control tab (students, under the name and the lab's word)
+  set the loop ringing or wind it hard; a constant needs a commit and a
+  pull for every change. Recommendation: keep them constants until a run
+  on 4.36.0 has been read; if they move, `settings.yml` beside the walk's
+  five numbers first (a reviewed change, read at Start), the page only
+  with bounds and a Log line per change. Safe default: constants, as now.
+
+- When the cathode supply's own output goes off with the PID on, should the
+  loop hold its drive (4.36.0) or turn itself off and drop the drive to
+  zero? — the owner's call, asked 2026-12-17. 4.36.0 holds, and says so in
+  red. Holding keeps the drive the discharge last had, so the loop goes on
+  from there when the output comes back; but the output coming back then
+  puts that drive's current (about 13 A at 1520 mV) into a cold filament
+  at once, as turning the output on at a manual drive always has. Turning
+  the loop off would make the supply's own press the end of the PID, and
+  is a main-thread change (the screen and the web must show it off).
+  Safe default: hold, as built.
+  The same question has a second half, the PID's telemetry-loss policy,
+  which `AGENTS.md` (2026-09-14) left as separate work. 4.36.0 acts only on
+  a fresh reading, and the last word stands through a LAN loss.
+  - If the supply goes off at its mains, or its LAN drops, before a fresh
+    "off" poll lands, the loop is not held and walks to its ceiling, as in
+    4.35.0. On 12-17 the "off" came 17 s before the loss, so that evening
+    would have been caught.
+  - If the LAN is lost while held, the hold lasts until the link reads the
+    output on again, even if someone turns it on at the panel.
+  The review of 4.36.0 suggested blocking only the walk (not the
+  regulation of a lit discharge) while a configured link is not fresh.
+  Safe default: as built.
+
 - Should the Live tab's Plasma preset keep an ion gauge beside the two
   Baratrons, or is the current plus the Baratrons the right set? — the
   owner's call. 4.6.0 shipped two presets over the per-curve switches and
@@ -51,6 +88,17 @@ holds what is still undecided or unbuilt.
   engagement that has not yet lit: 1900 mV, or higher for hydrogen.
 
 ## Work only queezz can do
+
+- Deploy 4.36.0, the slower PID, and read the first run on it — owner
+  work pending (`.agents/log/2026-12-17-softer-pid.md`). Committed
+  locally, not pushed or pulled. With it, the students' test from the
+  vault note "Ip oscillations under the PID 2026-12-17": when Ip swings,
+  set Cathode to Manual at the middle of the swing for 30 s. If Ip
+  settles, the loop was the cause and 4.36.0 answers it; if it swings at a
+  fixed drive, the discharge oscillates by itself and no gains are the
+  whole answer. Done when: a run on 4.36.0 with the PID on has been read
+  for swings, the pace to the setpoint and the Log's lines, and the Manual
+  test has been done once.
 
 - Wire the LabKeeper current box on PIHTI, then tell the rig which wire it
   is on and how many turns — owner work pending. 4.35.0 reads the box as
@@ -183,12 +231,26 @@ holds what is still undecided or unbuilt.
     the setpoint, the loop winds the drive toward the DAC's 5000 mV
     (a 0.3 A discharge against 1.5 A took 2000 mV to 4887 mV in 60 s in
     the review's test). That was so before 4.30.0; 4.30.0 only stopped a
-    lost discharge from being held at such a drive.
+    lost discharge from being held at such a drive. 4.36.0 slows the wind
+    to at most 5 mV/s (the same test now ends near 2300 mV after 60 s), but
+    it still has no end short of the DAC's top.
     Stakes: none, and a weak discharge can drive the filament far past
     what anyone would by hand (11-13's hand pulses reached 24.5 A at
     2800 mV); too low, and hydrogen cannot be held.
     Recommendation: 2500 mV, a settings key beside `Unlit Ceiling mV`.
     Safe default: no lit ceiling, as now.
+  - **The PID at 5 or 10 s sampling.** The loop steps once a row, so at
+    10 s sampling it steps every 10 s against a discharge that answers in
+    about 2 s. Against the steep state of 2026-12-17 even 4.36.0's gains
+    swing it then (a review's simulation: 0.8 to 2.35 A), though far less
+    than the old ones. Plasma runs use 0.1 or 0.01 s. Options are to
+    refuse or warn when the PID is engaged at a sampling of 5 s or more,
+    or to step the loop on its own clock. Found 2026-12-17; not built.
+  - **The walk makes up a stalled read in one step.** `CathodeLoop.ramp`
+    uses the whole time since its last step, so a 20 s stalled read while
+    unlit moves the drive up to 500 mV at once, though never past its
+    ceiling. Regulating steps are capped at a second's slew since 4.36.0;
+    the walk could be capped the same way. Found 2026-12-17; not built.
   - **Same-second restarts overwrite.** File names carry the second, and
     `create_file` opens the ADC file with "w": a Stop and Start inside one
     second would overwrite the run just closed, and the Kikusui recorder

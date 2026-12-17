@@ -96,16 +96,38 @@ def set_sampling_time(self, sampling_time):
 Live. `CathodeLoop` in `controlunit/devices/cathode_loop.py`, held by the
 ADC worker.
 
-- Gains `PID_GAINS = (30, 40, 0)`: 30 mV per ampere of error and 40 mV per
-  ampere-second, almost purely integral. Output is the cathode drive,
-  limited to 0–5000 mV, all of the DAC.
+- Gains `PID_GAINS = (10, 5, 0)`: 10 mV per ampere of error and 5 mV per
+  ampere-second (4.36.0; until then 30 and 40). Output is the cathode
+  drive, limited to 0–5000 mV, all of the DAC.
+- **Why so slow** (2026-12-17, argon and deuterium at 1.50 A). For about
+  40 of 80 minutes Ip sat at 0.72 A, rose to the preanode supply's
+  current limit (2.4 A on the Hall scale), sat there and fell back, every
+  4.6 to 5.5 s, the drive a ±45 mV triangle. Fitted to that evening's
+  drive and Ip, the discharge answers the drive after about 1 s of dead
+  time and 1 s of lag (the filament heating), along a curve 0.04 to
+  0.08 A/mV at its steepest. Against it the old gains have a gain margin
+  of 0.5 to 0.7, so they ring, at 4.9 to 5.2 s; the new ones 2.6 to 3.2,
+  with 70 to 90° of phase margin. The drive 1.5 A needs drifts about
+  3.5 mV a minute, which they follow about 0.01 A behind. The fit, the
+  margins and the simulations are in `.agents/log/2026-12-17-softer-pid.md`;
+  the same fitted discharge is replayed in `tests/test_cathode_loop_1217.py`.
+- **The drive moves at most 5 mV/s while the loop regulates**
+  (`DRIVE_SLEW_MV_PER_S`, 4.36.0). It keeps a moment from moving the drive
+  far: at 18:17:42 that evening one missed read and an arc took Ip to
+  0.4 A for under a second, the old loop answered with 61 mV in one step,
+  and the discharge swung between the supply's limit and 0.3 A for twenty
+  seconds; at 5 mV/s the same arc moves the drive about 7 mV. While the
+  slew holds the drive back the integral grows no further than the drive
+  it allowed, and is never moved the other way. A step after a stalled
+  read makes up for one second at most (one sample time, if longer). The
+  walk with no discharge and the takeover are not slewed.
 - Setpoint from the GUI or a browser; feedback from the Hall-effect sensor
   on channel 0, with the `Ip` zero subtracted.
 - Actuator: MCP4725 DAC behind galvanic I²C isolator (Apr 2026).
 - **Engaging takes over from the drive already held.** Going from off to a
   setpoint starts the loop's clock and sets its integral so that the first
   command equals the manual drive the cathode holds; from there it moves at
-  the integral's pace, 40 mV/s per ampere of error. The main thread tells
+  the integral's pace, 5 mV/s per ampere of error. The main thread tells
   the reader the manual value (`set_manual_drive`), which is also what the
   file records in `PresetV_cathode` while the cathode is held by hand.
 - **A cold start begins at 1000 mV.** Engaged with the cathode off, or held
@@ -118,7 +140,8 @@ ADC worker.
   that ceiling it holds and says so in red. The integral is kept where a
   regulating step would carry on from the drive reached, so when the
   plasma lights the loop takes over with only its proportional answer to
-  the current appearing (30 mV per ampere). A PI loop on an unlit source
+  the current appearing (10 mV per ampere, at no more than the slew). A PI
+  loop on an unlit source
   integrates an error that tells it nothing: its pace was the setpoint's,
   and nothing stopped it short of the supply's own voltage setting.
 - **An arc is not the plasma going out.** The loop counts the discharge
@@ -145,6 +168,19 @@ ADC worker.
   a minute at 0.3 A held at 4887 mV, for as long as the PID stayed on.
   Whether the loop should wind up at all while it regulates a weak
   discharge is a separate question, with queezz.
+- **With the supply's own output off the loop holds** (4.36.0). While the
+  Kikusui's telemetry last read its output off, the loop keeps its drive,
+  as through an arc, and says so once in red ("cathode supply output off;
+  holding the drive at N mV, not walking it up"); when the supply reads on
+  again it holds a further 5 s while the filament heats (`REHEAT_S`) unless
+  a discharge lights first, then goes on as for a discharge gone out. On
+  2026-12-17 at 18:40:15 the
+  output went off with the PID on, the loop saw no discharge and walked
+  the drive from 1520 mV to its 1900 mV ceiling, ready to put about 16 A
+  into a cold filament for the five minutes until the PID was turned off.
+  The main thread passes the state on (`set_supply_output`) only while the
+  telemetry is fresh: a LAN that goes quiet leaves the last word standing,
+  and a rig with no link never holds.
 - The five numbers are the `Plasma Current PID` block of `settings.yml`:
   `Cold Start mV`, `Unlit Ramp mV per s`, `Unlit Ceiling mV`, `Lit Above A`
   and `Unlit After s`.

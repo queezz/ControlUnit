@@ -19,9 +19,22 @@ for, and nothing stops the walk. So without a discharge the drive goes up
 at a fixed rate to a ceiling and waits there, and the integral is kept
 where a PI step would carry on from that drive, so the moment the plasma
 lights the loop takes over without a step.
+
+`slew` bounds how fast a regulating step may move the drive (2026-12-17).
+That evening an arc took Ip to 0.4 A for under a second after one missed
+read, and the loop answered with 61 mV in a single step; the discharge
+went to the preanode supply's limit and back for twenty seconds. With a
+slew the drive follows the PI's command at no more than `slew` mV/s, and
+while the slew holds it back the integral does not grow in that direction,
+so nothing piles up behind it. The walk and the takeover are not slewed.
 """
 
 import time
+
+#: The most time one regulating step's slew may make up for. A step after a
+#: stalled read (the reader retries for as long as the bus is down) moves
+#: the drive by at most this many seconds' slew, not by the whole gap's.
+LONGEST_SLEW_STEP_S = 1.0
 
 
 def _clamp(value, limits):
@@ -37,11 +50,13 @@ class CathodeLoop:
     """Proportional and integral on `setpoint - measured`; output in mV."""
 
     def __init__(self, kp, ki, kd=0.0, setpoint=0.0, limits=(0.0, 5000.0),
-                 sample_time=0.3, clock=time.monotonic):
+                 sample_time=0.3, clock=time.monotonic, slew=None):
         self.kp, self.ki, self.kd = float(kp), float(ki), float(kd)
         self.setpoint = float(setpoint)
         self.limits = (float(limits[0]), float(limits[1]))
         self.sample_time = float(sample_time)
+        #: mV/s a regulating step may move the drive; None for no bound.
+        self.slew = None if slew is None else float(slew)
         self._clock = clock
         self._integral = 0.0
         self._drive = 0.0
@@ -127,11 +142,26 @@ class CathodeLoop:
         error = self.setpoint - measured
         # The integral stops at the limits, so a command pinned at one of
         # them leaves as soon as the error changes sign.
-        self._integral = _clamp(self._integral + self.ki * error * elapsed, self.limits)
+        integral = _clamp(self._integral + self.ki * error * elapsed, self.limits)
         derivative = 0.0
         if self.kd and elapsed > 0 and self._last_measured is not None:
             derivative = -self.kd * (measured - self._last_measured) / elapsed
-        output = _clamp(self.kp * error + self._integral + derivative, self.limits)
+        output = _clamp(self.kp * error + integral + derivative, self.limits)
+        if self.slew is not None:
+            most = self.slew * min(elapsed, max(self.sample_time, LONGEST_SLEW_STEP_S))
+            # Held back, the integral grows no further than the drive the
+            # slew allowed, and is never moved the other way: an arc's
+            # proportional kick neither piles up behind the slew nor turns
+            # into an integral of the wrong sign once it has passed.
+            if output > self._drive + most:
+                output = self._drive + most
+                reached = output - self.kp * error - derivative
+                integral = min(integral, max(self._integral, reached))
+            elif output < self._drive - most:
+                output = self._drive - most
+                reached = output - self.kp * error - derivative
+                integral = max(integral, min(self._integral, reached))
+        self._integral = integral
         self._drive = output
         self._last_time = now
         self._last_output = output

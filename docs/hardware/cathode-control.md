@@ -42,6 +42,23 @@ the loop's present drive, handing it to Manual; **Off** drops the DAC to
 zero, as "PID off" always did (its old label did not say so, and on
 2026-11-13 it put out two discharges the loop had just brought to 1.5 A).
 
+The loop is slow on purpose (4.36.0): 10 mV per ampere of error, 5 mV a
+second per ampere, and the drive never moving faster than 5 mV/s while it
+regulates. On 2026-12-17 the old gains, 30 and 40, set the discharge
+swinging between 0.72 A and the preanode supply's limit every 5 s for half
+the run ([Signal flow](../architecture/signal-flow.md) has the fit). The
+price is pace: a discharge that needs 100 mV more than the drive it lit at
+takes 20 to 40 s to reach the setpoint, where the old loop took about 5 s
+(and, against that evening's discharge, never settled).
+
+While the supply's own output is off (its LAN telemetry says so), the loop
+holds its drive and says so in red, rather than walking the drive up to
+its ceiling for a filament that is not powered. When the output reads on
+again it holds up to 5 s more while the filament heats, then carries on.
+The hold ends only when the LAN link reads the output on: with the link
+lost, turn the PID off to take the cathode by hand. Turn the PID off before
+the supply all the same.
+
 A discharge that goes out with the PID on is held at the last drive that
 regulated a discharge substantially there, at least half the setpoint, or
 at the drive the loop engaged lit at; one lost below the 1900 mV unlit

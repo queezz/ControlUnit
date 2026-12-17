@@ -1371,7 +1371,25 @@ class MainApp(QtCore.QObject, UIWindow):
         self._kikusui_snapshot = snapshot
         self.web_status.record_kikusui(snapshot)
         self._record_cathode_curve(snapshot)
+        self._tell_reader_supply_output()
         self._render_value_browser()
+
+    def _tell_reader_supply_output(self):
+        """Pass the supply's own output, while the telemetry reads it fresh,
+        to the reader, whose loop holds its drive while the output is off.
+
+        On 2026-12-17 at 18:40:15 the output went off with the PID on, and
+        the loop walked the drive up to its ceiling. Nothing is sent while
+        the state is not known: a LAN that goes quiet changes no output, and
+        the reader keeps the last word it had.
+        """
+        state = self._cathode_output_state()
+        if state is None:
+            return
+        workers = getattr(self, "workers", None) or {}
+        worker = (workers.get("ADC") or {}).get("worker")
+        if worker is not None:
+            worker.set_supply_output.emit(bool(state))
 
     def _record_cathode_curve(self, snapshot):
         """Put the supply's measured current and voltage in the web ring, so
