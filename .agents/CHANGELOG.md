@@ -1,3 +1,28 @@
+## 4.37.0 — 2026-12-18
+
+queezz, through the pihti-log session, after the rig went on recording at
+0.01 s for 72 hours after the 12-17 run: "1GB of mostly useless data! Ah,
+the busy students...", and of a slower rate during work, "1s during work is
+bad..". He approved the brief: slow the sampling only on an idle rig, and
+check 4.36.0's gains at the slower rates. Not deployed, like 4.36.0.
+
+- **Fast sampling steps down on an idle rig.** After half an hour with the
+  cathode supply's output read off by fresh telemetry, no output set (gas,
+  cathode drive, PID) and no discharge lit, a rate below 1 s becomes the
+  overnight 10 s, with a Log line. The rate a person chose comes back within
+  a second of the supply's output reading on, an output being set or the
+  plasma lighting, with a Log line naming which. Telemetry lost or stale, or
+  Ip not read, counts as work: nothing is slowed on missing data. The combo,
+  the watchdog and the web view always show the rate in force; the next
+  program start, and the next Start after a Stop, use the person's rate.
+  `IDLE_AFTER_S` and `IDLE_SAMPLING_S` in `controlunit/idle_sampling.py`.
+- **4.36.0's gains at 0.1 s and 1 s sampling**, replayed against the 12-17
+  discharge (no code change). At 0.1 s the loop steps every 0.3 to 0.4 s
+  and keeps nearly all its margin. At 1 s it steps every 1 to 2 s on
+  averaged rows and still holds every fitted state, with a thin margin
+  (gain margin 1.6 to 2.2) and slower recovery. At 10 s it swings. Details
+  in `.agents/log/2026-12-18-idle-sampling.md`.
+
 ## 4.36.0 — 2026-12-17
 
 queezz, after the pihti-log session's analysis of Mizuno's argon/deuterium

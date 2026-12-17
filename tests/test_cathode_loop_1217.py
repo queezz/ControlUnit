@@ -196,3 +196,116 @@ def test_the_arc_of_18_17_42_moves_the_drive_a_few_mv():
     times, drives, _ = replay(calm, gains=GAINS_BEFORE, slew=None, **arc)
     before = after(times, drives, 0.0)[int(59.0 / ROW_S)]
     assert max(abs(d - before) for d in after(times, drives, 60.0)) > 50.0
+
+
+# MARK: the slower sampling choices (2026-12-18)
+#
+# The loop's sample time is the sampling times STEP, and the reader steps it
+# once a row: 0.3 s at 0.1 s sampling, 1 s at 1 s, where each row is also the
+# mean of five conversions 0.2 s apart. A row that comes a few milliseconds
+# early leaves the step to the next one, so the read time's jitter is
+# replayed too. The discharge runs on its own 0.01 s clock.
+
+FINE_S = 0.01
+
+
+def replay_at(plant, sampling, seconds=240.0, start_offset=-8.0, gap=None, dip=None, seed=7):
+    """Like `replay`, at `sampling` seconds. Returns (times, true Ip, drives)
+    on the discharge's own clock: a 1 s mean would hide a swing."""
+    from types import SimpleNamespace
+
+    from controlunit.devices.adc import AVERAGE_FROM_SECONDS, INNER_SECONDS
+    from controlunit.devices.device import DeviceThread
+
+    reader = SimpleNamespace()
+    DeviceThread.set_sampling_time(reader, sampling)
+    rng = random.Random(seed)
+    rows, due, start = [], 1.0, 1.0
+    while due < seconds:
+        due += sampling
+        if sampling >= AVERAGE_FROM_SECONDS:
+            n = int(round(sampling / INNER_SECONDS))
+            call = due + rng.uniform(0.001, 0.005)
+            rows.append((call, [start + j * INNER_SECONDS + 0.02 for j in range(n)]))
+            start = call
+        else:
+            read = min(max(rng.gauss(0.039, 0.008), 0.025), 0.085)
+            rows.append((due + read + 0.002, [due + read / 2]))
+    events = sorted([(c, 0) for _, convs in rows for c in convs] + [(call, 1) for call, _ in rows])
+
+    now = [1.0]
+    loop = CathodeLoop(*adc_module.PID_GAINS, setpoint=SETPOINT,
+                       limits=adc_module.DRIVE_LIMITS_MV,
+                       sample_time=reader.sampling_time * reader.STEP,
+                       clock=lambda: now[0], slew=adc_module.DRIVE_SLEW_MV_PER_S)
+    x0, w, lo, hi = plant["x0"], plant["w"], plant["lo"], plant["hi"]
+    x = x0 + start_offset
+    delay = collections.deque([x] * (int(round(plant["L"] / FINE_S)) + 1))
+    a = min(FINE_S / plant["T"], 1.0)
+    drive = loop.engage(x, SETPOINT)
+    times, currents, drives, readings = [], [], [], []
+    k, t = 0, 0.0
+    while t < seconds:
+        t += FINE_S
+        delay.append(drive)
+        x += a * (delay.popleft() - x)
+        current = lo + (hi - lo) / (1.0 + math.exp(-max(-60.0, min(60.0, (x - x0) / w))))
+        while k < len(events) and events[k][0] < t:
+            when, kind = events[k]
+            k += 1
+            if gap and gap[0] <= when < gap[1]:
+                continue
+            if kind == 0:
+                seen = dip[2] if dip and dip[0] <= when < dip[1] else current
+                readings.append(seen + rng.gauss(0.0, 0.01))
+            elif readings:
+                now[0] = when
+                drive = loop(sum(readings) / len(readings))
+                readings = []
+        times.append(t)
+        currents.append(current)
+        drives.append(drive)
+    return times, currents, drives
+
+
+def settled_fine(times, currents, start, band=0.1, hold=5.0):
+    run = 0.0
+    for t, i in zip(times, currents):
+        if t >= start:
+            run = run + FINE_S if abs(i - SETPOINT) < band else 0.0
+            if run >= hold:
+                return t - hold - start
+    return None
+
+
+@pytest.mark.parametrize("sampling", [0.1, 1.0])
+@pytest.mark.parametrize("state", sorted(FITTED))
+def test_the_reader_s_gains_hold_every_state_at_0_1_s_and_1_s_sampling(state, sampling):
+    times, currents, _ = replay_at(FITTED[state], sampling)
+    late = after(times, currents, 60.0)
+    assert max(abs(i - SETPOINT) for i in late) < 0.05
+    assert sd(late) < 0.02
+
+
+def test_at_1_s_the_margin_is_thin_and_at_0_1_s_it_is_not():
+    """A discharge twice as steep as 18:00's still holds at 0.1 s, as at
+    0.01 s; at 1 s it swings. The reason plasma runs belong at 0.1 s or
+    faster, and the case for a loop on its own clock (directions)."""
+    steeper = dict(FITTED["18:00"], w=FITTED["18:00"]["w"] / 2)
+    times, currents, _ = replay_at(steeper, 0.1)
+    assert max(abs(i - SETPOINT) for i in after(times, currents, 60.0)) < 0.15
+    times, currents, _ = replay_at(steeper, 1.0)
+    late = after(times, currents, 60.0)
+    assert max(late) - min(late) > 1.0
+
+
+@pytest.mark.parametrize("sampling, within_s", [(0.1, 8.0), (1.0, 15.0)])
+def test_the_arc_of_18_17_42_at_the_slower_sampling_choices(sampling, within_s):
+    calm = dict(FITTED["18:00"], w=FITTED["18:00"]["w"] * 2)
+    times, currents, drives = replay_at(
+        calm, sampling, seconds=150.0, start_offset=0.0,
+        gap=(60.0, 60.66), dip=(60.66, 61.41, 0.37),
+    )
+    before = [d for t, d in zip(times, drives) if t < 60.0][-1]
+    assert max(abs(d - before) for d in after(times, drives, 60.0)) < 10.0
+    assert settled_fine(times, currents, 61.41) < within_s

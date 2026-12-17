@@ -67,6 +67,41 @@ cadence and the period wait through `DeviceThread.pause`; an abort mid-period
 ends the loop at once and the half-measured period records nothing. The
 plasma-current PID runs once per recorded row, on the averaged value.
 
+## Fast sampling on an idle rig
+
+A rate faster than one second is stepped down to the overnight 10 s once
+the rig has sat idle for half an hour, and given back the moment work starts
+(4.37.0, `controlunit/idle_sampling.py`). After the plasma run of
+2026-12-17 the rig recorded at 0.01 s for 72 hours, nearly a gigabyte;
+queezz: "1GB of mostly useless data! Ah, the busy students...". And of a
+slower rate during work: "1s during work is bad..", because the PID steps at
+the rate the rows come.
+
+- **Idle** is all of: the cathode supply's own output read off by fresh
+  LAN telemetry, no output holding anything (gas, the cathode drive, the
+  PID setpoint, as the web record has them), and Ip read and not above the
+  current that calls a discharge lit. Anything not known is work: telemetry
+  lost or stale, a reader not delivering, Ip not read. On a rig with no
+  supply link the rate is never stepped down.
+- **The half hour** (`IDLE_AFTER_S`) counts from the last of those to become
+  true, and starts again whenever a person chooses a rate (the Set button,
+  a browser, or a Start). Other presses, such as a gauge's mode or a zero,
+  do not count.
+- **Down** goes only a rate below `STEP_DOWN_BELOW_S = 1 s`, to
+  `IDLE_SAMPLING_S = 10 s`; 1 s and 10 s are left alone. The Log says so,
+  and the dock's combo, the watchdog and the web view all show 10 s.
+- **Back** comes the rate the person last chose, within a second of the
+  first sign of work, with a Log line naming it ("the cathode supply's
+  output is on", "outputs live: gas flow H2", "the plasma is lit").
+  The reader takes a new rate when the period it is in ends, so the first
+  fast row can be up to ten seconds after that line.
+- **A stop while stepped down** puts the person's rate back on the screen,
+  so the next Start runs at it; the screen memory never keeps the guard's
+  10 s.
+
+The main thread decides, on a one-second timer (`IDLE_CHECK_MS`), from what
+it already holds; nothing is asked of a worker.
+
 ## STEP batching
 
 ```python
@@ -111,6 +146,16 @@ ADC worker.
   3.5 mV a minute, which they follow about 0.01 A behind. The fit, the
   margins and the simulations are in `.agents/log/2026-12-17-softer-pid.md`;
   the same fitted discharge is replayed in `tests/test_cathode_loop_1217.py`.
+- **At the slower sampling choices** (checked 2026-12-18). The loop's sample
+  time is the sampling times `STEP`: 0.05 s at 0.01 s, 0.3 s at 0.1 s, 1 s
+  at 1 s, where each row is also the mean of five conversions. A row that
+  comes a hair early leaves the step to the next row, so in practice the
+  loop steps every 0.3 or 0.4 s, and every 1 or 2 s. Against the same
+  fitted discharge, at 0.1 s it keeps nearly all its margin (gain margin
+  2.3 to 2.8); at 1 s it still holds every fitted state, within 0.03 A of
+  1.5 A, but the margin is thin (1.6 to 2.2: a discharge 1.6 to 2.3 times
+  steeper than fitted would ring, every 7 to 8 s) and it is twice as slow
+  to recover. At 10 s it swings. Plasma runs belong at 0.1 or 0.01 s.
 - **The drive moves at most 5 mV/s while the loop regulates**
   (`DRIVE_SLEW_MV_PER_S`, 4.36.0). It keeps a moment from moving the drive
   far: at 18:17:42 that evening one missed read and an arc took Ip to

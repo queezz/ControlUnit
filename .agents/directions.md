@@ -19,6 +19,18 @@ holds what is still undecided or unbuilt.
   five numbers first (a reviewed change, read at Start), the page only
   with bounds and a Log line per change. Safe default: constants, as now.
 
+- Should the idle step-down's half hour and its 10 s be settable (from the
+  page or `settings.yml`), or stay constants? — the owner's call, asked
+  2026-12-18 with the guard (4.37.0, `IDLE_AFTER_S` and `IDLE_SAMPLING_S`
+  in `controlunit/idle_sampling.py`; the half hour was the pihti-log
+  session's suggestion, not his). Stakes: a leak check or a pump-down
+  watched at 0.1 s with every output off is idle by the guard's
+  definition, and is stepped down after the half hour; the person can set
+  the rate again, and gets another half hour. Settable would let a run
+  lengthen it; a constant needs a commit. Recommendation: constants until
+  a few weeks of the rig's Log show how often the step-down lands on
+  someone; then `settings.yml`. Safe default: constants, as now.
+
 - When the cathode supply's own output goes off with the PID on, should the
   loop hold its drive (4.36.0) or turn itself off and drop the drive to
   zero? — the owner's call, asked 2026-12-17. 4.36.0 holds, and says so in
@@ -91,7 +103,11 @@ holds what is still undecided or unbuilt.
 
 - Deploy 4.36.0, the slower PID, and read the first run on it — owner
   work pending (`.agents/log/2026-12-17-softer-pid.md`). Committed
-  locally, not pushed or pulled. With it, the students' test from the
+  locally, not pushed or pulled; 4.37.0 (the idle step-down of fast
+  sampling, `.agents/log/2026-12-18-idle-sampling.md`) sits on top and
+  goes with it. After the deploy, the rig's Log should show one
+  "ADC sampling 0.01 s -> 10 s" line half an hour after a run's outputs
+  are off, and a "back to" line when the next run's supply comes on. With it, the students' test from the
   vault note "Ip oscillations under the PID 2026-12-17": when Ip swings,
   set Cathode to Manual at the middle of the swing for 30 s. If Ip
   settles, the loop was the cause and 4.36.0 answers it; if it swings at a
@@ -246,6 +262,30 @@ holds what is still undecided or unbuilt.
     than the old ones. Plasma runs use 0.1 or 0.01 s. Options are to
     refuse or warn when the PID is engaged at a sampling of 5 s or more,
     or to step the loop on its own clock. Found 2026-12-17; not built.
+    Checked at 0.1 s and 1 s on 2026-12-18
+    (`.agents/log/2026-12-18-idle-sampling.md`): 0.1 s keeps nearly all
+    the margin; 1 s holds every fitted state but with a gain margin of
+    1.6 to 2.2 instead of 2.6 to 3.1, so a discharge twice as steep as
+    12-17's would ring there and not at 0.01 s. The cleaner option, for
+    queezz to decide: the loop steps on its own fixed clock (say every
+    0.1 s, on the latest conversion), apart from the rate rows are
+    logged at, so the logging rate never sets the control rate; at 1 s
+    and 10 s that needs a conversion more often than the averaged row.
+    Not built: nothing failed at 0.1 or 1 s to call for it.
+  - **A row a hair early skips a step.** `CathodeLoop` steps only when
+    the time since its last step reaches its sample time, which at 0.1 s
+    and 1 s sampling is a whole number of row intervals; read jitter
+    leaves more than half of those a few milliseconds short, so the loop
+    steps every 0.3 or 0.4 s, and every 1 or 2 s (in the replay, 60 % of
+    the steps are the longer ones). The replay shows no harm from it: the
+    margins come out the same with even steps (2026-12-18). A tolerance of half a row would make
+    the steps even. Found 2026-12-18; not built.
+  - **A new rate waits for the period in force to end.** The reader takes
+    a new sampling time when its current period ends, so after the idle
+    step-down gives a fast rate back (4.37.0) the first fast row can come
+    up to ten seconds later. A person setting 0.01 s from 10 s by hand
+    has always waited the same. Ending an averaged period early when the
+    rate changes would remove the wait. Found 2026-12-18; not built.
   - **The walk makes up a stalled read in one step.** `CathodeLoop.ramp`
     uses the whole time since its last step, so a 20 s stalled read while
     unlit moves the drive up to 500 mV at once, though never past its

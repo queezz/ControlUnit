@@ -68,6 +68,15 @@ flight ends within its timeout. A box that never answers leaves this thread
 looking quietly and nothing else (see
 [the current box](../hardware/current-box.md)).
 
+From 4.37.0 `idle_sampling_timer`, a 1 s `QTimer` on the main thread, asks
+whether the rig is idle from what that thread already holds: the Kikusui
+snapshot, the `RigStatus` setpoints and the last delivered Ip. On an idle
+rig it steps a fast rate down to 10 s, and back at the first sign of work,
+through the same `MainApp._apply_sampling` a person's Set uses, so the
+combo, the watchdog and the web view follow. It calls no worker but the
+reader's plain `set_sampling_time`, as a Set does (see
+[Signal Flow](signal-flow.md#fast-sampling-on-an-idle-rig)).
+
 The ADC thread follows monotonic sampling deadlines. Below one second it
 records one scan per period; at one second and above it averages raw scans
 through each window. `STEP` only batches completed rows for delivery to the

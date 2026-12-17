@@ -45,6 +45,7 @@ from controlunit.web.status import (
     sidecar_epoch,
     stale_after,
     dummy_hardware_loaded,
+    live_outputs,
 )
 from controlunit.web import commands as web_commands
 # The gauges and the sampling time, as the screen last showed them; the
@@ -56,9 +57,16 @@ from controlunit import diagram_follower
 # thread of its own; and Ip read with the filament off. Both plain library.
 from controlunit import pi_health
 from controlunit import filament_off
+# Fast sampling stepped down on an idle rig, and back the moment work starts.
+from controlunit import idle_sampling
 
 #: How often the main thread looks at when the last sample arrived.
 READER_CHECK_MS = 2000
+
+#: How often the main thread asks whether the rig is idle
+#: (`idle_sampling`). Often enough that the rate a person chose is back
+#: within a second of the supply's output reading on or an output being set.
+IDLE_CHECK_MS = 1000
 
 #: How often the main thread takes the Diagram's newest answer and looks at
 #: the switches it is checking. The Diagram is asked every ten seconds on a
@@ -373,6 +381,15 @@ class MainApp(QtCore.QObject, UIWindow):
         self.reader_watchdog.timeout.connect(self._check_reader)
         self.reader_watchdog.start(READER_CHECK_MS)
 
+        # Fast sampling on an idle rig steps down to the overnight rate, and
+        # comes back the moment work starts (`idle_sampling`). Ip as the
+        # loop sees it, from the last delivered row; None until one arrives.
+        self._idle_sampling = idle_sampling.IdleSampling()
+        self._latest_ip = None
+        self.idle_sampling_timer = QtCore.QTimer(self)
+        self.idle_sampling_timer.timeout.connect(self._check_idle_sampling)
+        self.idle_sampling_timer.start(IDLE_CHECK_MS)
+
         # MARK: Current Values
         # To display in text browser
         self.currentvalues = {i: 0 for i in self.config["ADC Signal Names"]}
@@ -517,6 +534,11 @@ class MainApp(QtCore.QObject, UIWindow):
                 entry["diagram"] = words[gauge]
             state["gauges"][gauge] = entry
         sampling = getattr(self, "sampling", None)
+        guard = getattr(self, "_idle_sampling", None)
+        if sampling is not None and guard is not None:
+            # A rate stepped down on an idle rig is not the one a person
+            # chose, and the next start puts back the person's.
+            sampling = guard.remembered(sampling)
         if sampling is not None:
             state["sampling_s"] = float(sampling)
         return state
@@ -1587,6 +1609,8 @@ class MainApp(QtCore.QObject, UIWindow):
         self.sampling = seconds
         self.workers["ADC"]["worker"].set_sampling_time(seconds)
         self.web_status.describe_run(len(self.config["ADC Signal Names"]), seconds)
+        self._idle_sampling.chose(seconds)
+        self._latest_ip = None
         self.log_message(f"Started with sampling {seconds:g} s")
         # What this run uses is what the next program start puts back.
         self._remember_screen()
@@ -1680,6 +1704,7 @@ class MainApp(QtCore.QObject, UIWindow):
         self._last_sample_at = None
         self._reader_lost_since = None
         self._sampling_before_change = None
+        self._end_idle_sampling()
         # A warning about Ip with the filament off ends with the run.
         watch, self._filament_watch = self._filament_watch, None
         # A recorded switch still being checked ends with the run whose
@@ -1962,6 +1987,7 @@ class MainApp(QtCore.QObject, UIWindow):
             self.update_plots(device_name)
         self._publish_step(batch)
         self._watch_filament_off_current(batch)
+        self._note_latest_ip(batch)
         finished = time.monotonic()
         if not hasattr(self, '_adc_delivery_timing'):
             self._adc_delivery_timing = TimingDiagnostics(
@@ -2514,11 +2540,21 @@ class MainApp(QtCore.QObject, UIWindow):
         if not self.workers:
             return
         value = float(seconds)
-        index = self.settings_dock.samplingCb.findText(f"{value:g} s")
-        if index >= 0:
-            self.settings_dock.samplingCb.setCurrentIndex(index)
+        self._idle_sampling.chose(value)
+        self._apply_sampling(value)
+        self.log_message(f"ADC sampling set to {value}")
+        self._remember_screen()
+
+    def _apply_sampling(self, value):
+        """Run the reader at `value` seconds, and show it everywhere.
+
+        The one path for a person's choice and for the idle step-down alike,
+        so the dock's combo, the watchdog and the web view always say the
+        rate the reader runs at.
+        """
+        value = float(value)
         previous = float(self.sampling)
-        self.sampling = value
+        self._show_sampling(value)
         if value != previous:
             # The watchdog keeps the longest time in force since the last
             # sample taken at the current one (`_check_reader`).
@@ -2527,9 +2563,98 @@ class MainApp(QtCore.QObject, UIWindow):
             )
         self.update_plot_timewindow()
         self.workers["ADC"]["worker"].set_sampling_time(value)
-        self.web_status.describe_run(len(self.config["ADC Signal Names"]), value)
-        self.log_message(f"ADC sampling set to {value}")
-        self._remember_screen()
+
+    def _show_sampling(self, value):
+        """The combo, `self.sampling` and the web record at `value`."""
+        index = self.settings_dock.samplingCb.findText(f"{value:g} s")
+        if index >= 0:
+            self.settings_dock.samplingCb.setCurrentIndex(index)
+        self.sampling = float(value)
+        self.web_status.describe_run(len(self.config["ADC Signal Names"]), self.sampling)
+
+    # MARK: Idle sampling
+    def _note_latest_ip(self, batch):
+        """Keep the last delivered Ip, after the Ip zero, as the loop sees it."""
+        try:
+            zero = float(self.zero_adjustment.get("Ip", 0) or 0)
+            self._latest_ip = float(batch["Ip_c"].iloc[-1]) - zero
+        except Exception:  # noqa: BLE001 -- not read is a reason, not a crash
+            self._latest_ip = None
+
+    def _idle_busy(self):
+        """Why the rig is not idle, in a few plain words, or "" when it is.
+
+        Anything not known is work: a fast rate is never stepped down on
+        missing data (`idle_sampling`).
+        """
+        supply = self._cathode_output_state()
+        if supply == 1:
+            return "the cathode supply's output is on"
+        try:
+            outputs = live_outputs(self.web_status.read())
+        except Exception:  # noqa: BLE001
+            return "the outputs could not be read"
+        if outputs:
+            words = ", ".join(outputs).replace("\u2082", "2")
+            return "outputs live: " + words
+        ip = self._latest_ip
+        if ip is not None and np.isfinite(ip) and ip > self._lit_above():
+            return f"the plasma is lit (Ip {ip:.2f} A)"
+        if supply is None:
+            return "the cathode supply's output cannot be seen"
+        if self._reader_lost_since is not None:
+            return "the reader is not delivering"
+        if ip is None or not np.isfinite(ip):
+            return "Ip is not being read"
+        return ""
+
+    def _check_idle_sampling(self):
+        """Step a fast rate down on an idle rig, or put back the person's.
+
+        queezz, 2026-12-18, after 72 hours at 0.01 s: "1GB of mostly useless
+        data!", and of slowing down during work: "1s during work is bad..".
+        """
+        if not self.workers:
+            return
+        try:
+            said = self._idle_sampling.observe(self._idle_busy())
+            if said is None:
+                return
+            if said[0] == "slow":
+                chosen = self._idle_sampling.chosen
+                self._apply_sampling(said[1])
+                minutes = self._idle_sampling.idle_after / 60.0
+                self.log_message(
+                    f"ADC sampling {chosen:g} s -> {said[1]:g} s: the rig has been"
+                    f" idle for {minutes:g} min (supply output off, no plasma,"
+                    f" no output set). {chosen:g} s comes back as soon as the"
+                    " supply's output is on, an output is set or the plasma lights"
+                )
+            else:
+                self._apply_sampling(said[1])
+                self.log_message(
+                    f"ADC sampling back to {said[1]:g} s, the rate last chosen: {said[2]}"
+                )
+        except Exception as error:  # noqa: BLE001 -- a convenience never stops a run
+            _quiet_print(f"idle sampling: {error}")
+
+    def _end_idle_sampling(self):
+        """With the run: a stepped-down rate goes back to the person's on
+        the screen, so the next Start runs at what they chose."""
+        guard = getattr(self, "_idle_sampling", None)
+        if guard is None:
+            return
+        self._latest_ip = None
+        chosen = guard.stopped()
+        if chosen is None:
+            return
+        try:
+            self._show_sampling(chosen)
+            self.log_message(
+                f"ADC sampling back to {chosen:g} s, the rate last chosen, for the next Start"
+            )
+        except Exception as error:  # noqa: BLE001 -- never holds a stop
+            _quiet_print(f"idle sampling: {error}")
 
     @QtCore.pyqtSlot()
     def set_cathode_drive(self):

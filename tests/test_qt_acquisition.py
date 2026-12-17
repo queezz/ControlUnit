@@ -686,6 +686,165 @@ def test_a_restart_runs_with_the_sampling_the_screen_shows(qt_app, home):
         widget.abort_all_threads()
 
 
+def _idle_rig(widget, chosen):
+    """A dummy run at `chosen` seconds on a rig doing nothing: the supply's
+    output read off by fresh telemetry, nothing set, Ip at zero. The guard's
+    clock is the test's; returns it."""
+    widget.start_acquisition()
+    clock = [5000.0]
+    widget._idle_sampling._clock = lambda: clock[0]
+    widget.set_sampling(chosen)
+    widget._kikusui_snapshot = dict(SUPPLY_OFF)
+    widget._latest_ip = 0.0
+    widget._check_idle_sampling()      # the half hour starts
+    return clock
+
+
+SUPPLY_OFF = {"status": "ok", "voltage_v": 0.0, "current_a": 0.0, "output_on": 0}
+
+
+def test_an_idle_rig_steps_fast_sampling_down_and_the_supply_brings_it_back(qt_app, home):
+    """queezz, 2026-12-18, after 72 hours at 0.01 s: "1GB of mostly useless
+    data!", and "1s during work is bad..". Half an hour idle steps 0.01 s
+    down to the overnight 10 s, the screen shows it, and the supply's output
+    coming on puts back the rate the person chose, at once."""
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    try:
+        clock = _idle_rig(widget, 0.01)
+        reader = widget.workers["ADC"]["worker"]
+        clock[0] += 29 * 60
+        widget._check_idle_sampling()
+        assert reader.sampling_time == 0.01
+
+        clock[0] += 61
+        widget._check_idle_sampling()
+        assert reader.sampling_time == 10.0 and reader.STEP == 1
+        assert widget.sampling == 10.0
+        assert widget.settings_dock.samplingCb.currentText() == "10 s"
+        assert widget.web_status.read()["sampling"] == 10.0
+        said = _log_of(widget)[-1]
+        assert said.startswith("ADC sampling 0.01 s -> 10 s: the rig has been idle for 30 min")
+        assert said.isascii()
+        # The next program start puts back the person's rate, not this one.
+        assert widget._screen_state()["sampling_s"] == 0.01
+
+        widget._kikusui_snapshot = dict(SUPPLY_OFF, output_on=1)
+        widget._check_idle_sampling()
+        assert reader.sampling_time == 0.01 and reader.STEP == 5
+        assert widget.settings_dock.samplingCb.currentText() == "0.01 s"
+        assert widget.web_status.read()["sampling"] == 0.01
+        assert _log_of(widget)[-1] == (
+            "ADC sampling back to 0.01 s, the rate last chosen:"
+            " the cathode supply's output is on"
+        )
+        # The watchdog judges by the longer line until a fast row arrives.
+        assert widget._sampling_before_change == 10.0
+    finally:
+        widget.abort_all_threads()
+
+
+def test_the_guard_reads_ip_from_the_rows_the_reader_delivers(qt_app, home):
+    """The Ip the guard judges by is the last delivered row's, after the Ip
+    zero, as the loop sees it; and none before a row arrives."""
+    import math
+
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    try:
+        widget.start_acquisition()
+        assert widget._latest_ip is None
+        assert widget._idle_busy() in (
+            "the cathode supply's output cannot be seen", "Ip is not being read"
+        )
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline and widget._latest_ip is None:
+            qt_app.processEvents()
+            time.sleep(0.02)
+        assert widget._latest_ip is not None and math.isfinite(widget._latest_ip)
+        last = float(widget.newdata["ADC"]["Ip_c"].iloc[-1])
+        widget.zero_adjustment["Ip"] = 0.25
+        widget._note_latest_ip(widget.newdata["ADC"])
+        assert widget._latest_ip == pytest.approx(last - 0.25)
+    finally:
+        widget.abort_all_threads()
+    assert widget._latest_ip is None
+
+
+@pytest.mark.parametrize("work", ["stale", "lost", "gas", "pid", "lit", "unread"])
+def test_nothing_steps_down_while_anything_is_worked_or_not_known(qt_app, home, work):
+    """Never on missing data: telemetry stale or lost, or Ip not read, is
+    work. Nor while an output holds anything, or a discharge is lit."""
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    try:
+        clock = _idle_rig(widget, 0.1)
+        if work == "stale":
+            widget._kikusui_snapshot = {"status": "stale", "output_on": 0}
+        elif work == "lost":
+            widget._kikusui_snapshot = {"status": "unavailable"}
+        elif work == "gas":
+            widget.web_status.record_setpoints(mfc1_v=2.0)
+        elif work == "pid":
+            widget.web_status.record_setpoints(plasma_a=1.5)
+        elif work == "lit":
+            widget._latest_ip = 1.2
+        else:
+            widget._latest_ip = float("nan")
+        for _ in range(5):
+            clock[0] += 3600
+            widget._check_idle_sampling()
+        assert widget.workers["ADC"]["worker"].sampling_time == 0.1
+        assert widget.settings_dock.samplingCb.currentText() == "0.1 s"
+        assert not any("-> 10 s" in line for line in _log_of(widget))
+    finally:
+        widget.abort_all_threads()
+
+
+def test_an_output_set_while_stepped_down_brings_the_rate_back_in_plain_words(qt_app, home):
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    try:
+        clock = _idle_rig(widget, 0.1)
+        clock[0] += 31 * 60
+        widget._check_idle_sampling()
+        assert widget.sampling == 10.0
+        widget.web_status.record_setpoints(mfc1_v=2.0)
+        widget._check_idle_sampling()
+        assert widget.workers["ADC"]["worker"].sampling_time == 0.1
+        said = _log_of(widget)[-1]
+        assert said == "ADC sampling back to 0.1 s, the rate last chosen: outputs live: gas flow H2"
+        assert said.isascii()
+    finally:
+        widget.abort_all_threads()
+
+
+def test_a_stop_while_stepped_down_starts_the_next_run_at_the_person_s_rate(qt_app, home):
+    from controlunit.main import MainApp
+
+    widget = MainApp(qt_app)
+    try:
+        clock = _idle_rig(widget, 0.01)
+        clock[0] += 31 * 60
+        widget._check_idle_sampling()
+        assert widget.sampling == 10.0
+        widget.stop_acquisition()
+        assert widget.settings_dock.samplingCb.currentText() == "0.01 s"
+        assert widget.sampling == 0.01
+        assert "ADC sampling back to 0.01 s, the rate last chosen, for the next Start" in _log_of(widget)
+        widget.start_acquisition()
+        assert widget.workers["ADC"]["worker"].sampling_time == 0.01
+        # And a person's own 10 s is theirs: kept, and remembered.
+        widget.set_sampling(10)
+        assert widget._screen_state()["sampling_s"] == 10.0
+    finally:
+        widget.abort_all_threads()
+
+
 def test_the_sampling_shown_before_the_first_start_is_the_one_it_runs_with(qt_app, home):
     """The combo starts at settings.yml's value, so the screen, the watchdog
     and the web view agree from the start; and what it shows when Start is
