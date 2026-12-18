@@ -34,6 +34,7 @@ from controlunit.web import roster as people_list
 from controlunit.web.status import (
     CATHODE_PEN,
     CURRENTBOX_PEN,
+    HV_PEN,
     MAX_POINTS,
     RigStatus,
     SERVICE,
@@ -462,6 +463,8 @@ def create_app(
             cathode_pen=CATHODE_PEN,
             box_pen=CURRENTBOX_PEN,
             box_seen=bool(state["currentbox"]["seen"]),
+            hv_pen=HV_PEN,
+            hv_seen=bool(state["hv"]["seen"]),
             right_axis=RIGHT_AXIS,
             plasma_scales=PLASMA_SCALES,
             default_plasma_scale=DEFAULT_PLASMA_SCALE,

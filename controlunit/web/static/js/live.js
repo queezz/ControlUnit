@@ -746,6 +746,65 @@
         if (folded) folded.textContent = number === null ? "—" : foldValue(number, "A") + " A";
     }
 
+    /* The HV bias supply, the second Kikusui: a PWR401H on the target, read
+       over the LAN and never written to (2026-12-18). Its two cards are
+       absent until the supply has answered a poll since the rig's program
+       started, by the current box's rule, and then stay, saying in the tag
+       why they have no number.
+
+       The numbers are the fewest digits that keep the supply's own answer:
+       the volts as given, the current in milliamperes. Its meter is built
+       for amperes and the target draws 1 to 3 mA, so a fixed three
+       decimals would show digits the supply never measured. */
+    var HV_TAGS = {connecting: "connecting", unavailable: "LAN lost",
+        stale: "stale", stopped: "stopped", idle: "stopped",
+        unreachable: "unreachable"};
+
+    function shortNumber(value, scale) {
+        if (typeof value !== "number" || !isFinite(value)) return null;
+        var rounded = Math.round(value * scale * 1e6) / 1e6;
+        var text = String(Number(rounded.toPrecision(6)));
+        return text === "-0" ? "0" : text;
+    }
+
+    function paintHV(hv) {
+        var h = hv || {status: "idle"};
+        var cards = Array.prototype.slice.call(
+            root.querySelectorAll('.readout[data-hv-readout]'));
+        /* A page that cannot reach the rig leaves the cards where they
+           were: it does not know whether the supply was ever seen. */
+        if (h.status !== "unreachable") {
+            var seen = h.seen === true;
+            var moved = false;
+            cards.forEach(function (card) {
+                if (seen !== card.hasAttribute("data-absent")) return;
+                moved = true;
+                if (seen) card.removeAttribute("data-absent");
+                else { card.setAttribute("data-absent", ""); card.hidden = true; }
+            });
+            if (moved) paintHidden();
+        }
+        var fresh = h.status === "ok" || h.status === "dummy";
+        var numbers = {
+            Uhv: fresh ? shortNumber(h.voltage_v, 1) : null,
+            Ihv: fresh ? shortNumber(h.current_a, 1000) : null
+        };
+        var tag = fresh
+            ? (h.status === "dummy" ? "SIM · " : "")
+                + (h.output_on === 1 ? "output on" : h.output_on === 0 ? "output off" : "")
+            : HV_TAGS[h.status] || "unavailable";
+        cards.forEach(function (card) {
+            var text = numbers[card.dataset.hvReadout];
+            if (card.dataset) card.dataset.lost = text === null ? "true" : "false";
+            /* Signed like every number on the strip: a figure space where
+               a minus would stand, so nothing moves sideways at zero. */
+            card.querySelector('[data-role="value"]').textContent = text === null
+                ? "—" : (Number(text) > 0 ? " " : "") + text;
+            var note = card.querySelector('[data-role="readout-note"]');
+            if (note) note.textContent = tag;
+        });
+    }
+
     function pollState() {
         fetch("/api/state", {headers: {Accept: "application/json"}})
             .then(function (r) { return r.ok ? r.json() : null; })
@@ -753,16 +812,19 @@
                 if (!state) {
                     paintKikusui({status: "unreachable"});
                     paintCurrentBox({status: "unreachable"});
+                    paintHV({status: "unreachable"});
                     return;
                 }
                 paintKikusui(state.kikusui);
                 paintCurrentBox(state.currentbox);
+                paintHV(state.hv);
                 paintState(state);
                 root.dispatchEvent(new CustomEvent("controlunit:state", {detail: state}));
             })
             .catch(function () {
                 paintKikusui({status: "unreachable"});
                 paintCurrentBox({status: "unreachable"});
+                paintHV({status: "unreachable"});
             });
     }
 
@@ -1920,7 +1982,8 @@
     var CHIP_NAMES = {voltage_v: "Uc", current_a: "Ic"};
 
     function readoutKey(card) {
-        return card.dataset.readout || card.dataset.cathodeReadout || card.dataset.boxReadout || "";
+        return card.dataset.readout || card.dataset.cathodeReadout || card.dataset.boxReadout
+            || card.dataset.hvReadout || "";
     }
 
     /* The cards a reader may hide and bring back: every card on the strip

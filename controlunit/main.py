@@ -17,9 +17,11 @@ from controlunit.devices.timing import TimingDiagnostics
 from controlunit.devices.dac8532 import DAC8532
 from controlunit.devices.mcp4725 import MCP4725
 from controlunit.devices.kikusui import (
+    HVLogger,
     KikusuiLogger,
     is_output_failure,
     load_config as load_kikusui_config,
+    load_hv_config,
     set_output as set_supply_output,
 )
 from controlunit.devices.currentbox import (
@@ -42,6 +44,8 @@ from controlunit.web.status import (
     CATHODE_PEN,
     RigStatus,
     CURRENTBOX_PEN,
+    HV_PEN,
+    short_number,
     sidecar_epoch,
     stale_after,
     dummy_hardware_loaded,
@@ -297,6 +301,8 @@ class MainApp(QtCore.QObject, UIWindow):
     kikusui_message = QtCore.pyqtSignal(str)
     # The current box's Log lines, from its recorder's own thread.
     currentbox_message = QtCore.pyqtSignal(str)
+    # The HV supply's Log lines, from its recorder's own thread.
+    hv_message = QtCore.pyqtSignal(str)
     # An uncaught error's Log line, from a worker thread: queued, so the Log
     # is written here, on the thread it belongs to (`note_uncaught`).
     uncaught_elsewhere = QtCore.pyqtSignal(str)
@@ -331,6 +337,12 @@ class MainApp(QtCore.QObject, UIWindow):
         self._currentbox_seen = False
         self._currentbox_snapshot = {"status": "idle"}
         self.currentbox_message.connect(self.log_message)
+        # The HV bias supply, the second Kikusui (2026-12-18): read only,
+        # and on a screen only once it has answered, like the current box.
+        self._hv_logger = None
+        self._hv_seen = False
+        self._hv_snapshot = {"status": "idle"}
+        self.hv_message.connect(self.log_message)
         self.pi_health_report.connect(self._pi_health_reported)
         self._uncaught_repeats = _Repeats(UNCAUGHT_REPEAT_SECONDS)
         self.uncaught_elsewhere.connect(self._uncaught_said)
@@ -1363,6 +1375,7 @@ class MainApp(QtCore.QObject, UIWindow):
         )
         self._start_kikusui_logging()
         self._start_currentbox_logging()
+        self._start_hv_logging()
 
     def _refresh_kikusui_display(self):
         if self._kikusui_logger is not None:
@@ -1370,6 +1383,8 @@ class MainApp(QtCore.QObject, UIWindow):
             self._remember_lost_since()
         if self._currentbox_logger is not None:
             self._publish_currentbox(self._currentbox_logger.snapshot())
+        if self._hv_logger is not None:
+            self._publish_hv(self._hv_logger.snapshot())
 
     def _remember_lost_since(self):
         """Copy the recorder's last LOST time; None once the LAN came BACK."""
@@ -1469,6 +1484,8 @@ class MainApp(QtCore.QObject, UIWindow):
         # The current box fills the third row's free cell, so its coming
         # moves nothing already on the dock.
         values.extend(self._currentbox_readouts())
+        # The HV supply after everything else, so its coming moves nothing.
+        values.extend(self._hv_readouts())
         self.control_dock.update_current_values(values)
 
     def _publish_currentbox(self, snapshot):
@@ -1527,6 +1544,77 @@ class MainApp(QtCore.QObject, UIWindow):
             self._publish_currentbox(logger.snapshot())
         else:
             self.log_message("Current box recorder is still stopping; the next run will not read it")
+
+    def _publish_hv(self, snapshot):
+        """The HV supply's newest poll to the value browser and the web
+        view, and whether it has ever answered, which only ever turns on."""
+        snapshot = dict(snapshot or {"status": "idle"})
+        if snapshot.get("status") in ("ok", "dummy"):
+            self._hv_seen = True
+        snapshot["seen"] = self._hv_seen
+        self._hv_snapshot = snapshot
+        self.web_status.record_hv(snapshot)
+        if self._hv_seen:
+            self._render_value_browser()
+
+    def _hv_readouts(self):
+        """The HV supply's volts and milliamperes for the value browser,
+        once it has answered: numbers while fresh, dashes otherwise, and
+        nothing at all before it has ever answered.
+
+        Written in the shortest form of the supply's own answer, never
+        padded: the target draws 1 to 3 mA from a meter built for amperes,
+        and a fixed `.3f` would print digits it never measured."""
+        if not getattr(self, "_hv_seen", False):
+            return []
+        snapshot = getattr(self, "_hv_snapshot", None) or {}
+        fresh = snapshot.get("status") in ("ok", "dummy")
+        mark = "·SIM" if snapshot.get("status") == "dummy" else ""
+        volts = short_number(snapshot.get("voltage_v")) if fresh else None
+        amps = short_number(snapshot.get("current_a"), 1000) if fresh else None
+        return [
+            [HV_PEN, "Uhv" + mark, volts, False],
+            [HV_PEN, "Ihv" + mark, None if amps is None else amps + " mA", False],
+        ]
+
+    def _start_hv_logging(self):
+        """The HV supply, if the Pi has a `kikusui_hv.yml`: no file means no
+        HV supply and nothing said; a supply that does not answer is not
+        written about until it has."""
+        previous = self._hv_logger
+        if previous is not None:
+            if previous.thread.is_alive():
+                self.log_message("HV Kikusui recording unavailable: the previous recorder is still stopping")
+                return
+            self._hv_logger = None
+        try:
+            config = load_hv_config()
+        except Exception as error:  # noqa: BLE001 -- a wrong file is said once, and acquisition goes on.
+            self.log_message(f"HV Kikusui not read: kikusui_hv.yml not read ({error})")
+            return
+        if config is None:
+            return
+        if dummy_hardware_loaded() and not config.dummy:
+            self.log_message("HV Kikusui not read: dummy hardware never contacts the supply")
+            return
+        try:
+            logger = HVLogger(config, self.savepaths["ADC"], self.hv_message.emit)
+            logger.start()
+            self._hv_logger = logger
+            self._refresh_kikusui_display()
+        except Exception as error:  # noqa: BLE001 -- optional telemetry cannot prevent acquisition.
+            self.log_message(f"HV Kikusui not read: {error}")
+
+    def _stop_hv_logging(self):
+        """After the hardware, like the other two LAN readers."""
+        logger = getattr(self, "_hv_logger", None)
+        if logger is None:
+            return
+        if logger.stop():
+            self._hv_logger = None
+            self._publish_hv(logger.snapshot())
+        else:
+            self.log_message("HV Kikusui recorder is still stopping; the next run will not read it")
 
     def _start_kikusui_logging(self):
         """Optional telemetry; a missing/broken LAN must not stop manual acquisition."""
@@ -1673,6 +1761,7 @@ class MainApp(QtCore.QObject, UIWindow):
             else:
                 self.log_message("Kikusui recorder is still stopping; new telemetry start blocked")
         self._stop_currentbox_logging()
+        self._stop_hv_logging()
 
     def terminate_indicator_thread(self):
         if hasattr(self, "indicator_led"):

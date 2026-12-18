@@ -370,6 +370,13 @@ discharges and bakes before setting filament-condition thresholds or changing
 PID behaviour. The logger sets nothing; the only thing it can switch is the output, and only
 when somebody presses for it.
 
+## A second supply
+
+From 4.38.0 the target's 650 V bias supply, a PWR401H, is read the same way
+by a recorder of its own, read only and quiet until it answers. Its file on
+the Pi is `kikusui_hv.yml` and its record `hv_<stamp>.csv`; this page's
+`kikusui.yml` is unchanged. See [The HV supply over LAN](kikusui-hv.md).
+
 ## Sources
 
 - Kikusui PWR-01 Interface Manual, "LAN" (pp. 25–28), "Measurement"

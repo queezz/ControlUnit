@@ -67,19 +67,59 @@ class KikusuiConfig:
                 raise ValueError(f"{name} must be between {low} and {high} seconds")
 
 
-def load_config(path=None):
-    """Absent configuration disables telemetry; invalid configuration is explicit."""
-    path = Path(path) if path is not None else Path.home() / ".controlunit/kikusui.yml"
+@dataclass(frozen=True)
+class HVConfig(KikusuiConfig):
+    """The second supply's file, `~/.controlunit/kikusui_hv.yml`: the same
+    fields as the cathode's, and the serial number it must answer with.
+
+    The serial is optional because nobody had read it off the supply when
+    this was written (2026-12-18); given, a supply answering with another
+    one is refused, so a DHCP lease that moves to a second PWR401H cannot
+    splice it into this record.
+    """
+
+    serial: str = ""
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not isinstance(self.serial, str) or (
+            self.serial and not (len(self.serial) <= 16 and self.serial.isascii()
+                                 and self.serial.isalnum())
+        ):
+            raise ValueError("serial must be the supply's serial number, letters and digits")
+
+
+def _load(path, kind, what):
     try:
         with path.open(encoding="utf-8") as source:
             values = yaml.safe_load(source)
     except FileNotFoundError:
         return None
     if not isinstance(values, dict):
-        raise TypeError("Kikusui configuration must be a mapping")
-    if any(key not in KikusuiConfig.__dataclass_fields__ for key in values):
-        raise ValueError("Unknown Kikusui configuration field")
-    return KikusuiConfig(**values)
+        raise TypeError(f"{what} configuration must be a mapping")
+    if any(key not in kind.__dataclass_fields__ for key in values):
+        raise ValueError(f"Unknown {what} configuration field")
+    return kind(**values)
+
+
+def load_config(path=None):
+    """Absent configuration disables telemetry; invalid configuration is explicit."""
+    path = Path(path) if path is not None else Path.home() / ".controlunit/kikusui.yml"
+    return _load(path, KikusuiConfig, "Kikusui")
+
+
+def load_hv_config(path=None):
+    """The HV supply's file, or None when there is none: a rig with no HV
+    supply on the LAN is not told so at every Start."""
+    path = Path(path) if path is not None else Path.home() / ".controlunit/kikusui_hv.yml"
+    return _load(path, HVConfig, "HV Kikusui")
+
+
+class WrongSupply(ValueError):
+    """Something answered on the address, and it is not the supply this
+    client was given: another model, another serial, or a reconnection to
+    another unit mid-run. A `ValueError`, so every path that treated it as
+    an unreadable answer before still does."""
 
 
 #: The whole of what this program may ever put on the wire, and the sentence
@@ -132,12 +172,21 @@ class ReadOnlyClient:
     #: The two writes, in the words the supply reads them in.
     WRITES = ("OUTP 0", "OUTP 1")
     ALLOWED = QUERIES + WRITES
+    #: The model `*IDN?` must name before anything else is asked or written.
+    MODEL = "PWR401L"
 
     def __init__(self, config):
         self.config = config
         self.sock = None
         self.identity = ""
         self.expected_identity = None
+        #: What the address last answered `*IDN?` with, accepted or not.
+        self.answered = ""
+
+    def _check_identity(self, parts):
+        """Refuse anything but this client's model, before a poll or a press."""
+        if len(parts) != 4 or parts[:2] != ["KIKUSUI", self.MODEL]:
+            raise WrongSupply("Expected a KIKUSUI " + self.MODEL)
 
     def close(self):
         sock, self.sock = self.sock, None
@@ -205,13 +254,13 @@ class ReadOnlyClient:
         sock.settimeout(self.config.timeout_s)
         sock.connect((self.config.host, self.config.port))
         identity = self._query("*IDN?", deadline)
+        self.answered = identity
         parts = identity.split(",")
-        if len(parts) != 4 or parts[:2] != ["KIKUSUI", "PWR401L"]:
-            raise ValueError("Expected a KIKUSUI PWR401L")
+        self._check_identity(parts)
         # A reconnection to another serial number must not silently splice runs.
         key = tuple(parts[:3])
         if self.expected_identity is not None and key != self.expected_identity:
-            raise ValueError("Supply identity changed during this run")
+            raise WrongSupply("Supply identity changed during this run")
         self.expected_identity = key
         self.identity = identity
 
@@ -308,6 +357,47 @@ class DummyClient:
 
     def close(self):
         pass
+
+
+#: Why the HV supply is never written to, said wherever a write is refused.
+HV_READ_ONLY = "The HV supply is read-only: nothing is ever written to it"
+
+
+class HVClient(ReadOnlyClient):
+    """The target's 650 V bias supply, a KIKUSUI PWR401H, and read only.
+
+    queezz, 2026-12-18 (relayed by the Mizuno session): "I want to swap HV
+    PSU to our Kikusui. Ask ControlUnit to be ready for another one", and
+    "Our HV Kikusui is PWR, 650V". The cathode link began read-only
+    (owner decision 2026-09-14) and was given its two output presses a day
+    later in so many words; this one has had no such word, and its output
+    is 650 V on the target. So its allowlist is the eight queries and
+    nothing else: `OUTP 0` is refused here before a byte is sent, exactly
+    as `VOLT 10` is on the cathode's.
+    """
+
+    WRITES = ()
+    ALLOWED = ReadOnlyClient.QUERIES
+    MODEL = "PWR401H"
+
+    def _check_identity(self, parts):
+        super()._check_identity(parts)
+        serial = self.config.serial
+        if serial and parts[2] != serial:
+            raise WrongSupply(f"Expected the KIKUSUI {self.MODEL} serial {serial}")
+
+    def set_output(self, on):
+        raise ValueError(HV_READ_ONLY)
+
+
+class HVDummyClient(DummyClient):
+    """The HV supply's off-rig stand-in: zeros, marked SIMULATED, and no
+    output to switch."""
+
+    identity = "DUMMY,PWR401H,SIMULATED,0"
+
+    def set_output(self, on):
+        raise ValueError(HV_READ_ONLY)
 
 
 #: Errors that mean the supply's LAN did not answer at all, as against one
@@ -411,6 +501,18 @@ class KikusuiLogger:
     #: dropped answer.
     LOST_AFTER = 3
 
+    #: What this recorder is called in the Log, its file's prefix and
+    #: schema, its thread's name, and what a lost link leaves the supply
+    #: doing. The HV supply's recorder (`HVLogger`) says its own.
+    LABEL = "Kikusui"
+    PREFIX = "kikusui_"
+    SCHEMA = "controlunit-kikusui/v2"
+    THREAD = "Kikusui telemetry"
+    DRIVE = "manual drive unchanged"
+    #: Whether the file waits for the supply's first answer. The cathode's
+    #: is opened at Start, as it always was.
+    LAZY_FILE = False
+
     COLUMNS = (
         "date", "logger_elapsed_s", "query_ms", "voltage_v", "current_a",
         "output_on", "commanded_cathode_mv", "plasma_target_a", "status",
@@ -423,10 +525,10 @@ class KikusuiLogger:
         self.config = config
         adc_path = Path(adc_path)
         self.adc_name = adc_path.name
-        self.path = adc_path.with_name("kikusui_" + adc_path.stem.removeprefix("cu_") + ".csv")
+        self.path = adc_path.with_name(self.PREFIX + adc_path.stem.removeprefix("cu_") + ".csv")
         self.message = message
         self.context = context
-        self.client = client or (DummyClient() if config.dummy else ReadOnlyClient(config))
+        self.client = client or self._client_for(config)
         self.stopping = threading.Event()
         #: Presses waiting for this recorder's own thread, oldest first. Any
         #: thread may put one here; only this recorder's thread takes them,
@@ -443,7 +545,29 @@ class KikusuiLogger:
         #: BACK; a failed press says it. Written by this thread, read by any
         #: under `_lock`.
         self._lost_since = None
-        self.thread = threading.Thread(target=self._run, name="Kikusui telemetry", daemon=True)
+        self.thread = threading.Thread(target=self._run, name=self.THREAD, daemon=True)
+
+    @staticmethod
+    def _client_for(config):
+        return DummyClient() if config.dummy else ReadOnlyClient(config)
+
+    def _context_row(self):
+        """The cathode's software command and PID target, beside each row."""
+        context = self.context()
+        return {
+            "commanded_cathode_mv": context.get("cathode_mv", ""),
+            "plasma_target_a": context.get("plasma_a", ""),
+        }
+
+    def _header_extra(self):
+        """Header lines after the cathode's own, without their `# `."""
+        return []
+
+    def _poll_failed(self, error):
+        """A poll that got no measurement; the outage rules are `_run`'s."""
+
+    def _connected_words(self, status):
+        return f"{self.LABEL} telemetry connected ({status})"
 
     def snapshot(self):
         """Copy recorded telemetry, withholding measurements once they are stale."""
@@ -530,12 +654,8 @@ class KikusuiLogger:
         different wire — and says so.
         """
         before = time.monotonic()
-        context = self.context()
         word = "on" if on else "off"
-        row = {
-            "commanded_cathode_mv": context.get("cathode_mv", ""),
-            "plasma_target_a": context.get("plasma_a", ""),
-        }
+        row = self._context_row()
         try:
             answered = self.client.set_output(on)
             row.update(
@@ -582,7 +702,7 @@ class KikusuiLogger:
             self._status_unreadable = True
             if not self.stopping.is_set():
                 self.message(
-                    f"Kikusui settings not readable ({str(error)[:120]}); "
+                    f"{self.LABEL} settings not readable ({str(error)[:120]}); "
                     "measurements continue without them"
                 )
             return
@@ -591,22 +711,46 @@ class KikusuiLogger:
         row.update(voltage_setting_v=volts, current_setting_a=amperes,
                    oper_cond=operation, ques_cond=questionable)
         last, self._last_status = self._last_status, setting
+        label = self.LABEL
         if last is None:
             self.message(
-                f"Kikusui settings: {volts:g} V, {amperes:g} A"
+                f"{label} settings: {volts:g} V, {amperes:g} A"
                 + (f"; questionable status {questionable}" if questionable else "")
             )
             return
         if volts != last[0]:
-            self.message(f"Kikusui voltage setting changed from {last[0]:g} V to {volts:g} V")
+            self.message(f"{label} voltage setting changed from {last[0]:g} V to {volts:g} V")
         if amperes != last[1]:
-            self.message(f"Kikusui current setting changed from {last[1]:g} A to {amperes:g} A")
+            self.message(f"{label} current setting changed from {last[1]:g} A to {amperes:g} A")
         if questionable != last[3]:
             self.message(
-                f"Kikusui questionable status {questionable}: a protection or alarm"
+                f"{label} questionable status {questionable}: a protection or alarm"
                 " condition; see the supply's panel" if questionable
-                else "Kikusui questionable status cleared"
+                else f"{label} questionable status cleared"
             )
+
+    def _open_file(self):
+        """The run's sidecar, its header written; the Log names it."""
+        # Never overwrite a previous telemetry file, even for a same-second restart.
+        target = self.path.open("x", newline="", encoding="utf-8")
+        try:
+            target.write(f"# schema: {self.SCHEMA}\n")
+            target.write(f"# software: ControlUnit {__version__}\n")
+            target.write(f"# adc_file: {self.adc_name}\n")
+            target.write(f"# interval_s: {self.config.interval_s}\n")
+            target.write(f"# timeout_s: {self.config.timeout_s}\n")
+            target.write(f"# retry_s: {self.config.retry_s}\n")
+            target.write("# date: local receipt time with UTC offset; queries are sequential\n")
+            for line in self._header_extra():
+                target.write(f"# {line}\n")
+            writer = csv.DictWriter(target, fieldnames=self.COLUMNS)
+            writer.writeheader()
+            target.flush()
+        except BaseException:
+            target.close()
+            raise
+        self.message(f"{self.LABEL} telemetry file: {self.path.name}")
+        return target, writer
 
     def _run(self):
         started = time.monotonic()
@@ -619,104 +763,169 @@ class KikusuiLogger:
         self._status_unreadable = False
         #: Polls missed in a row, and what the Log was last told.
         failures, said = 0, None
+        #: The file, once there is one: at Start for the cathode, at the
+        #: supply's first answer for a recorder with `LAZY_FILE`.
+        target = writer = None
         try:
-            # Never overwrite a previous telemetry file, even for a same-second restart.
-            with self.path.open("x", newline="", encoding="utf-8") as target:
-                target.write("# schema: controlunit-kikusui/v2\n")
-                target.write(f"# software: ControlUnit {__version__}\n")
-                target.write(f"# adc_file: {self.adc_name}\n")
-                target.write(f"# interval_s: {self.config.interval_s}\n")
-                target.write(f"# timeout_s: {self.config.timeout_s}\n")
-                target.write(f"# retry_s: {self.config.retry_s}\n")
-                target.write("# date: local receipt time with UTC offset; queries are sequential\n")
-                writer = csv.DictWriter(target, fieldnames=self.COLUMNS)
-                writer.writeheader()
-                target.flush()
-                self.message(f"Kikusui telemetry file: {self.path.name}")
+            if not self.LAZY_FILE:
+                target, writer = self._open_file()
+            while not self.stopping.is_set():
+                # A press first, between polls: one thread, one socket,
+                # and a request that arrived mid-poll has waited for it.
                 while not self.stopping.is_set():
-                    # A press first, between polls: one thread, one socket,
-                    # and a request that arrived mid-poll has waited for it.
-                    while not self.stopping.is_set():
-                        try:
-                            pressed = self._presses.get_nowait()
-                        except queue.Empty:
-                            break
-                        press, at = self._write_press(pressed, started)
-                        writer.writerow(press)
-                        target.flush()
-                        self._publish(press, at)
-                    if self.stopping.is_set():
-                        break
-                    before = time.monotonic()
-                    # One budget for the poll's eight queries, the settings'
-                    # four included: they share the measurements' deadline.
-                    deadline = before + self.config.timeout_s
-                    context = self.context()
-                    row = {
-                        "commanded_cathode_mv": context.get("cathode_mv", ""),
-                        "plasma_target_a": context.get("plasma_a", ""),
-                    }
                     try:
-                        voltage, current, output = self.client.sample(deadline)
-                        row.update(voltage_v=voltage, current_a=current, output_on=output)
-                        status = "dummy" if self.config.dummy else "ok"
-                        row.update(status=status, identity=self.client.identity)
-                    except (OSError, ValueError, UnicodeError, OverflowError) as error:
-                        self.client.close()
-                        status = "unavailable"
-                        # No retained voltage/current/output flag is ever reused here.
-                        row.update(status=status, error=str(error)[:240])
-                    # The row's time is the measurement's: stamped before the
-                    # settings are asked for, so `date` and `query_ms` say
-                    # when the volts and amperes were read, not the settings.
-                    now = self._stamp(row, before, started)
-                    if status != "unavailable":
-                        self._read_status(row, deadline)
-                    if self.stopping.is_set():
+                        pressed = self._presses.get_nowait()
+                    except queue.Empty:
                         break
-                    # An outage is one row, its first: the supply is switched
-                    # off whenever it is not in use, and a row every retry
-                    # through a pump-down is a file of nothing (queezz,
-                    # 2026-10-21: "A perfect noise"). The next measured row
-                    # is where it ended. The Log says LOST only once the
-                    # supply has missed `LOST_AFTER` polls in a row, and BACK
-                    # only after a LOST, so a blip on a flapping LAN (ten
-                    # LOST/BACK pairs in two minutes on 2026-10-19) is a row
-                    # in the file and nothing in the Log.
-                    failures = failures + 1 if status == "unavailable" else 0
-                    if failures <= 1:
-                        writer.writerow(row)
-                        target.flush()
-                    self._publish(row, now)
-                    if failures == 1:
+                    press, at = self._write_press(pressed, started)
+                    writer.writerow(press)
+                    target.flush()
+                    self._publish(press, at)
+                if self.stopping.is_set():
+                    break
+                before = time.monotonic()
+                # One budget for the poll's eight queries, the settings'
+                # four included: they share the measurements' deadline.
+                deadline = before + self.config.timeout_s
+                row = self._context_row()
+                try:
+                    voltage, current, output = self.client.sample(deadline)
+                    row.update(voltage_v=voltage, current_a=current, output_on=output)
+                    status = "dummy" if self.config.dummy else "ok"
+                    row.update(status=status, identity=self.client.identity)
+                except (OSError, ValueError, UnicodeError, OverflowError) as error:
+                    self.client.close()
+                    status = "unavailable"
+                    # No retained voltage/current/output flag is ever reused here.
+                    row.update(status=status, error=str(error)[:240])
+                    self._poll_failed(error)
+                # The row's time is the measurement's: stamped before the
+                # settings are asked for, so `date` and `query_ms` say
+                # when the volts and amperes were read, not the settings.
+                now = self._stamp(row, before, started)
+                if target is None and status != "unavailable" and not self.stopping.is_set():
+                    target, writer = self._open_file()
+                if status != "unavailable":
+                    self._read_status(row, deadline)
+                if self.stopping.is_set():
+                    break
+                # An outage is one row, its first: the supply is switched
+                # off whenever it is not in use, and a row every retry
+                # through a pump-down is a file of nothing (queezz,
+                # 2026-10-21: "A perfect noise"). The next measured row
+                # is where it ended. The Log says LOST only once the
+                # supply has missed `LOST_AFTER` polls in a row, and BACK
+                # only after a LOST, so a blip on a flapping LAN (ten
+                # LOST/BACK pairs in two minutes on 2026-10-19) is a row
+                # in the file and nothing in the Log. A recorder whose
+                # supply has not yet answered has no file, and says
+                # nothing of an outage it never saw begin.
+                failures = failures + 1 if status == "unavailable" else 0
+                if failures <= 1 and target is not None:
+                    writer.writerow(row)
+                    target.flush()
+                self._publish(row, now)
+                if failures == 1:
+                    with self._lock:
+                        self._lost_since = datetime.datetime.now()
+                if failures == self.LOST_AFTER and target is not None:
+                    self.message(
+                        f"{self.LABEL} telemetry LOST: no answer {failures} times"
+                        " (supply off, or its LAN down); measurements"
+                        f" unavailable; {self.DRIVE}; checking"
+                        f" every {self.config.retry_s:g} s"
+                    )
+                    said = "lost"
+                elif not failures:
+                    if state == "unavailable":
                         with self._lock:
-                            self._lost_since = datetime.datetime.now()
-                    if failures == self.LOST_AFTER:
-                        self.message(
-                            f"Kikusui telemetry LOST: no answer {failures} times"
-                            " (supply off, or its LAN down); measurements"
-                            " unavailable; manual drive unchanged; checking"
-                            f" every {self.config.retry_s:g} s"
-                        )
-                        said = "lost"
-                    elif not failures:
-                        if state == "unavailable":
-                            with self._lock:
-                                self._lost_since = None
-                        if said == "lost":
-                            self.message("Kikusui telemetry BACK: recording fresh measurements")
-                        elif said != status:
-                            self.message(f"Kikusui telemetry connected ({status})")
-                        said = status
-                    state = status
-                    delay = self.config.retry_s if status == "unavailable" else self.config.interval_s
-                    # No catch-up bursts; a slow poll reduces only this recorder's cadence.
-                    self._wait(delay - (time.monotonic() - before))
+                            self._lost_since = None
+                    if said == "lost":
+                        self.message(f"{self.LABEL} telemetry BACK: recording fresh measurements")
+                    elif said != status:
+                        self.message(self._connected_words(status))
+                    said = status
+                state = status
+                delay = self.config.retry_s if status == "unavailable" else self.config.interval_s
+                # No catch-up bursts; a slow poll reduces only this recorder's cadence.
+                self._wait(delay - (time.monotonic() - before))
         except Exception as error:  # noqa: BLE001 -- Report any recorder failure, never lose it silently.
-            self.message(f"Kikusui recording STOPPED: {error}; manual drive unchanged")
+            self.message(f"{self.LABEL} recording STOPPED: {error}; {self.DRIVE}")
         finally:
+            if target is not None:
+                target.close()
             self.client.close()
             self._publish({"status": "stopped"})
             # A press queued in the instant this thread was ending is told so,
             # rather than disappearing with the thread that was to send it.
             self._drop_pending("the telemetry recorder stopped first")
+
+
+class HVLogger(KikusuiLogger):
+    """The HV supply's recorder: the cathode's, read only, and quiet until
+    the supply answers.
+
+    Everything a poll does is the cathode recorder's own — the eight
+    queries on one deadline, an outage written as its first row, LOST after
+    three misses and BACK after a LOST, a changed setting said once — with
+    four differences. Its file is `hv_<stamp>.csv`, so nothing that reads
+    `kikusui_*.csv` ever picks it up. The file is opened at the supply's
+    first answer, not at Start: the supply is switched off whenever the
+    target is not biased, and a run with it off leaves no file and no line
+    (queezz on the current box, 2026-12-13: "if it's not running or wired,
+    we don't get noisy errors or empty columns"). It has no cathode
+    context columns. And it carries no press at all: `HVClient` cannot
+    write, and `request_output` refuses before anything is queued.
+
+    One thing is said even before the supply has answered: an address that
+    answers as another instrument. That is the cathode supply or a second
+    PWR401H behind a lease that moved, and silence would hide it.
+    """
+
+    LABEL = "HV Kikusui"
+    PREFIX = "hv_"
+    SCHEMA = "controlunit-kikusui-hv/v1"
+    THREAD = "HV Kikusui telemetry"
+    DRIVE = "nothing here drives it"
+    LAZY_FILE = True
+
+    COLUMNS = tuple(
+        name for name in KikusuiLogger.COLUMNS
+        if name not in ("commanded_cathode_mv", "plasma_target_a")
+    )
+
+    def __init__(self, config, adc_path, message, client=None):
+        super().__init__(config, adc_path, message, client=client)
+        self._wrong_said = False
+
+    @staticmethod
+    def _client_for(config):
+        return HVDummyClient() if config.dummy else HVClient(config)
+
+    def _context_row(self):
+        return {}
+
+    def _header_extra(self):
+        serial = getattr(self.config, "serial", "")
+        return [
+            "supply: KIKUSUI {}{}, read only: no write is ever sent".format(
+                HVClient.MODEL, f" serial {serial}" if serial else ""),
+            "voltage_v, current_a: the supply's own MEAS answers, no digit added;"
+            " at mA the resolution is its meter's, not yet measured",
+        ]
+
+    def _connected_words(self, status):
+        return f"{self.LABEL} telemetry connected ({status}): {self.client.identity}"
+
+    def _poll_failed(self, error):
+        if not isinstance(error, WrongSupply) or self._wrong_said or self.stopping.is_set():
+            return
+        self._wrong_said = True
+        answered = getattr(self.client, "answered", "") or "nothing readable"
+        self.message(
+            f"{self.LABEL} not recorded: {self.config.host} answered as"
+            f" {answered!r} ({error}); check kikusui_hv.yml"
+        )
+
+    def request_output(self, on):
+        raise ValueError(HV_READ_ONLY)

@@ -356,6 +356,16 @@ measured, and a readout with a baseline held says `zeroed` beside its name.
     wire or why there is no number. Details are on
     [the current box](../hardware/current-box.md) page.
 
+    **The HV supply at the strip's end.** From 4.38.0 two more cards,
+    **HV V** and **HV I**, follow the cathode's two, in `HV_PEN`. They follow
+    the current box's rule: `data-absent` and `hidden` until the supply has
+    answered a poll since the program started (`/api/state`'s `hv.seen`),
+    then ordinary cards whose tag says the supply's output state or why
+    there is no number. Coming last, they move no card already there. HV I
+    is in milliamperes, written by `paintHV` in the fewest digits that keep
+    the supply's own answer. They are not on the folded line. Details are on
+    [the HV supply](../hardware/kikusui-hv.md) page.
+
     **The plasma panel's two axes.** `Ic` joined `Ip` there on the owner's
     ask (2026-09-15: *"We need to add cathode current to the current plot.
     So it'll be obvious when plasma is on… Is it the Hall sensor drifting or

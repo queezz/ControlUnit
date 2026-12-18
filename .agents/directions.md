@@ -99,13 +99,38 @@ holds what is still undecided or unbuilt.
   drive", 2026-11-13). What stays open is only the number for an
   engagement that has not yet lit: 1900 mV, or higher for hydrogen.
 
+- Should the HV supply (the PWR401H on the target, 4.38.0) get output
+  presses like the cathode's, and should Stop all outputs reach it? — the
+  owner's call, asked 2026-12-18. 4.38.0 reads it and cannot write to it:
+  its allowlist is the eight queries, and Stop all outputs leaves it as it
+  is. Stakes: an Off press would let a browser or the rig's screen open a
+  650 V output on the target from where the run is watched; folded into
+  Stop all outputs it would also drop the bias in every emergency stop,
+  which may not be what a target experiment wants. Recommendation: read
+  only until a few runs have been read; then, if asked, Off alone as an
+  ungated safety press, kept out of Stop all outputs unless he says so.
+  Safe default: read only, as built.
+
+- Should the HV supply's output reading on count as "outputs live" in
+  `/api/health` and the pills, and as work for the idle step-down? — the
+  owner's call, asked 2026-12-18. Today `live_outputs` names only what
+  this program drives, and `idle_sampling` reads only the cathode supply,
+  so a biased target with everything else off is "measuring" and may be
+  stepped down to 10 s. Stakes: counted, a session about to pull would
+  refuse while the target is biased (the 650 V is what a restart must not
+  surprise), at the price of the HV telemetry being known only while
+  acquiring; not counted, a pull and a slow rate can come with 650 V on.
+  Recommendation: count it, while its telemetry is fresh, in both. Safe
+  default: not counted, as built.
+
 ## Work only queezz can do
 
 - Deploy 4.36.0, the slower PID, and read the first run on it — owner
   work pending (`.agents/log/2026-12-17-softer-pid.md`). Committed
   locally, not pushed or pulled; 4.37.0 (the idle step-down of fast
   sampling, `.agents/log/2026-12-18-idle-sampling.md`) sits on top and
-  goes with it. After the deploy, the rig's Log should show one
+  goes with it, and 4.38.0 (the HV supply, read only, inert without
+  `kikusui_hv.yml`; `.agents/log/2026-12-18-hv-kikusui.md`) on that. After the deploy, the rig's Log should show one
   "ADC sampling 0.01 s -> 10 s" line half an hour after a run's outputs
   are off, and a "back to" line when the next run's supply comes on. With it, the students' test from the
   vault note "Ip oscillations under the PID 2026-12-17": when Ip swings,
@@ -231,6 +256,25 @@ holds what is still undecided or unbuilt.
   for a day the office PC is unreachable.
   Done when: the Control tab's Acting-as field is a list of names rather
   than a text box, and its heading says "· PIHTI Log" with a time.
+
+- Put the PWR401H on the LAN, then give the Pi its address — owner work
+  pending (with the students' how-to in the vault, `HowTos/Kikusui HV
+  supply on the LAN.md`). Once it has a DHCP lease, and 4.38.0 is on the
+  rig: write `~/.controlunit/kikusui_hv.yml` on the Pi with `host:` (and
+  `serial:` once read off the label or the Log), then Stop and Start
+  acquisition (`docs/hardware/kikusui-hv.md`). Done when: a run's Log has
+  "HV Kikusui telemetry connected (ok): KIKUSUI,PWR401H,..." and an
+  `hv_<stamp>.csv` beside it; then read the steps between distinct
+  `current_a` values at 1-3 mA, and write the resolution into
+  `docs/hardware/kikusui-hv.md`.
+
+- Bu reads about -3.1 mTorr at base, an unadjusted zero (Mizuno session's
+  analysis of 2026-12-17; queezz: "Bu at base pressure is ZERO, not
+  adjusted") — owner work pending, at the gauge. The page already marks a
+  negative Bu "below zero" and offers Zero Bu, which moves only the
+  display; recorded `Bu` stays raw, so an analysis of a fill adds the
+  offset back. Done when: the gauge's own zero is set at base pressure,
+  or queezz says a recorded offset should be written beside the runs.
 
 ## Ready to build
 

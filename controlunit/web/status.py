@@ -96,6 +96,30 @@ CATHODE_PEN = "#ff6b35"
 #: signal before anyone has shown that they agree.
 CURRENTBOX_PEN = "#33cc6a"
 
+#: The HV bias supply's own pen (the second Kikusui, a PWR401H,
+#: 2026-12-18), for its two readout cards and its two rows in the Qt
+#: window's value browser. A magenta at about 306 degrees, in the page's
+#: widest hue gap, between Ip's violet at 272 and Pu's crimson at 337, and
+#: brighter than either; the cathode's orange-red is the other supply, and
+#: the two must never be read as one.
+HV_PEN = "#e040d0"
+
+
+def short_number(value, scale=1):
+    """A reading in the fewest characters that keep every digit it has,
+    and none it has not: 0.0012 A at a scale of 1000 is `1.2`, 650.0 is
+    `650`. None for anything that is not a finite number.
+
+    For the HV supply, whose meter is built for amperes and is read at a
+    few milliamperes: a fixed format would print digits it never gave.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value):
+        return None
+    text = format(round(value * scale, 6), ".6g")
+    return "0" if text in ("0", "-0") else text
+
 
 def sidecar_epoch(text):
     """Epoch seconds from a sidecar row's own ISO timestamp, or `None`.
@@ -262,6 +286,8 @@ class RigStatus:
         self._kikusui_at = self._clock()
         self._currentbox = {"status": "idle", "seen": False}
         self._currentbox_at = self._clock()
+        self._hv = {"status": "idle", "seen": False}
+        self._hv_at = self._clock()
         self._behind = 0.0
         # The Pi's own health, as its monitor last read it (`pi_health`):
         # all None until the first reading.
@@ -316,6 +342,39 @@ class RigStatus:
         if result["status"] == "ok":
             result["current_a"] = source.get("current_a")
             result["sample_status"] = str(source.get("sample_status") or "")
+        # The run's file name, never the host's directory.
+        result["file"] = str(source.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1]
+        return result
+
+    def record_hv(self, snapshot):
+        """Copy the HV supply recorder's snapshot, as the main thread
+        publishes it; no web request reaches the recorder."""
+        with self._lock:
+            self._hv = dict(snapshot)
+            self._hv_at = self._clock()
+
+    def _read_hv(self, now):
+        """The HV supply for a browser: whether it has ever answered, its
+        state, and its readings only while fresh. Never seen is `seen:
+        false` and the reason it has not been, for a person setting it up;
+        a page draws nothing from that."""
+        source = self._hv
+        result = {
+            "seen": bool(source.get("seen")),
+            "status": str(source.get("status") or "idle"),
+        }
+        age = source.get("age_s")
+        if age is not None:
+            age += max(0, now - self._hv_at)
+        fresh = ("ok", "dummy")
+        if result["status"] in fresh and (age is None or age > source.get("stale_after_s", 0)):
+            result["status"] = "stale"
+        if result["status"] in fresh:
+            for key in ("voltage_v", "current_a", "output_on"):
+                result[key] = source.get(key)
+            result["identity"] = str(source.get("identity") or "")
+        elif source.get("error"):
+            result["error"] = str(source.get("error"))[:240]
         # The run's file name, never the host's directory.
         result["file"] = str(source.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1]
         return result
@@ -583,6 +642,7 @@ class RigStatus:
                 "acquiring": self._acquiring,
                 "kikusui": self._read_kikusui(now),
                 "currentbox": self._read_currentbox(now),
+                "hv": self._read_hv(now),
                 "channels": self._channels,
                 "sampling": self._sampling,
                 "dummy": dummy_hardware_loaded(),
@@ -1036,4 +1096,7 @@ def state_body(status, version, control=None, fence=None, roster=None):
         # The current box: absent until it first answers a reading, and
         # then a value only while fresh (`RigStatus._read_currentbox`).
         "currentbox": snapshot["currentbox"],
+        # The HV bias supply, the second Kikusui: the same rule as the box
+        # (`RigStatus._read_hv`).
+        "hv": snapshot["hv"],
     }

@@ -214,8 +214,9 @@ def test_a_readout_card_is_a_name_a_number_a_unit_and_one_tag(live):
         assert 'data-role="unit"' in card
         assert 'data-role="readout-note"' in card
     # Six channels and the cathode supply's two, which are the same card,
-    # and the current box's, absent until the box has answered.
-    assert live.count('data-role="readout-note"') == 9
+    # the current box's, absent until the box has answered, and the HV
+    # supply's two, absent until it has.
+    assert live.count('data-role="readout-note"') == 11
     # The tag is written by the page from what the rig reports, so the
     # markup ships it empty and no card holds a line open for it.
     assert '<span class="readout-note" data-role="readout-note"></span>' in live
@@ -330,9 +331,10 @@ def test_the_big_readouts_are_one_class_over_the_same_dom(client, live):
     css = client.get("/static/css/controlunit.css").get_data(as_text=True)
     assert "live--big" in script
     assert ".live--big" in css
-    assert live.count('class="readout"') == 9
+    assert live.count('class="readout"') == 11
     assert live.count("data-cathode-readout=") == 2
     assert live.count("data-box-readout=") == 1
+    assert live.count("data-hv-readout=") == 2
 
 
 def test_a_press_on_a_readout_card_hides_it_and_a_pill_brings_it_back(client, live):
@@ -352,9 +354,9 @@ def test_a_press_on_a_readout_card_hides_it_and_a_pill_brings_it_back(client, li
         card = card[: card.index("</div>")]
         assert 'role="button" tabindex="0" aria-pressed="true"' in card
         assert '<span class="sr-only">Hide</span>' in card
-    # Eight, and the current box's, which is a press like the rest once
-    # the box has answered.
-    assert strip.count('role="button"') == 9
+    # Eight, and the current box's and the HV supply's two, which are a
+    # press like the rest once they have answered.
+    assert strip.count('role="button"') == 11
     # The pills' row: the grid's last child, empty, hidden until a card is.
     assert strip.rstrip().endswith(
         '<span class="readout-chips" data-role="readout-chips" role="group" '

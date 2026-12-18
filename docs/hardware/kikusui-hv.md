@@ -1,0 +1,91 @@
+# The HV supply over LAN
+
+The target's bias supply moves to the lab's 650 V Kikusui, a **PWR401H**
+(PWR-01 series, the H version: 0–650 V, 400 W), and ControlUnit records it
+over the LAN beside the cathode's PWR401L. queezz, 2026-12-18, relayed by
+the Mizuno session: "I want to swap HV PSU to our Kikusui. Ask ControlUnit
+to be ready for another one", and "Our HV Kikusui is PWR, 650V". From
+4.38.0 the program is ready for it; nothing changes in a run until the Pi
+has the file below.
+
+The panel steps that put a PWR-01 on the LAN are the cathode supply's, in
+[Kikusui over LAN](kikusui-lan.md#on-the-supply-once); the students' copy
+is in the lab vault, `HowTos/Kikusui HV supply on the LAN.md`. Use DHCP
+(CF61 = `110`): see [Its address](kikusui-lan.md#its-address) for what a
+hand-typed address did to the cathode supply in November.
+
+## What ControlUnit does with it
+
+- **It reads, and never writes.** Each poll is the cathode's eight queries:
+  `*IDN?`, `MEAS:VOLT?`, `MEAS:CURR?`, `OUTP?`, `VOLT?`, `CURR?`,
+  `STAT:OPER:COND?`, `STAT:QUES:COND?`. Its client's allowlist is those
+  eight and nothing else, so `OUTP 0` is refused before a byte is sent,
+  exactly as `VOLT 10` is on the cathode's. The cathode supply has its two
+  output presses because queezz said so for it (2026-09-15); this one has
+  had no such word, and its output is 650 V on the target. Stop all outputs
+  does not reach it.
+- **It is never taken for the cathode supply, nor the cathode for it.**
+  `*IDN?` must name `KIKUSUI,PWR401H` before anything else is asked; the
+  cathode's client demands `PWR401L` before a poll or a press. With a
+  `serial:` in the file, the serial must match too. Within a run a
+  reconnection to another unit is refused as before. An address that
+  answers as another instrument is said once in the Log:
+  `HV Kikusui not recorded: <address> answered as '<its *IDN?>' (...); check kikusui_hv.yml`.
+- **Its own file**, `hv_<stamp>.csv` beside `cu_<stamp>.csv`, schema
+  `controlunit-kikusui-hv/v1`: the cathode file's columns without the
+  cathode's command and PID target. Nothing that reads `kikusui_*.csv`
+  picks it up. The header names the supply and says it is read only.
+- **Quiet until it answers.** The supply is off whenever the target is not
+  biased. A run with it off, unplugged or not yet on the LAN leaves no
+  file, no Log line and no card. The file opens at the first answer, with
+  `HV Kikusui telemetry file: hv_<stamp>.csv`, the settings, and
+  `HV Kikusui telemetry connected (ok): KIKUSUI,PWR401H,<serial>,<firmware>`,
+  which is where the serial can be read if nobody has yet. After that an
+  outage is the cathode's: one `unavailable` row, LOST after three misses,
+  BACK after a LOST.
+- **On the screens once it has answered.** The web strip gains two cards
+  at its end, **HV V** and **HV I**, in their own magenta pen (`HV_PEN`).
+  The Qt window's value browser gains `Uhv` and `Ihv`. Before the supply
+  has answered since the program started, neither is there. The folded
+  line does not carry them: it is full on a 320 px phone.
+- **No padded numbers.** HV I is in milliamperes, because the target draws
+  1 to 3 mA (665 V bias on 2026-12-17), from a meter built for amperes.
+  Both numbers are written in the fewest digits that keep the supply's own
+  answer (`short_number`), so the screens never show a digit the supply did
+  not give. The file has the answers as numbers. **How fine the PWR401H's
+  current reading is at a few mA has not been measured.** Read it off the
+  first run's file (the steps between distinct values) before using HV I
+  for anything finer than "on and drawing".
+
+The PWR401H's maximum is 650 V, a little below the 665 V of 17 December.
+
+## The file on the Pi
+
+`~/.controlunit/kikusui_hv.yml`, machine-local like the cathode's
+`kikusui.yml`, never in git:
+
+```yaml
+host: 10.249.254.31      # the address its DHCP lease gave it, numeric
+serial: AB012345         # optional: the label's serial; given, it must match
+```
+
+`port`, `interval_s`, `timeout_s` and `retry_s` are the cathode's, with the
+same defaults (5025, 0.5 s, 1 s, 5 s). An unknown key, a name instead of an
+address, or an empty file is refused, said once at Start
+(`HV Kikusui not read: kikusui_hv.yml not read (...)`), and the run goes on
+without it. No file at all means no HV supply and says nothing. On dummy
+hardware it is never contacted unless the file says `dummy: true`, which
+stands in with zeros marked SIM.
+
+Its address moves with its lease, as the cathode's did. Its mDNS name is
+`PWR401H-<last five digits of the serial>.local`; on the Pi,
+`getent hosts PWR401H-<digits>.local` gives the address. Edit `host:`, then
+Stop and Start acquisition to pick it up.
+
+## What it does not do yet
+
+- `operating.state` and `/api/health`'s `outputs live:` name only what this
+  program drives. The HV supply's output reading on does not make the rig
+  "outputs live", and idle sampling does not count it as work. Whether it
+  should is queezz's call (see `.agents/directions.md`).
+- No HV curve on the charts, and nothing on the folded line.

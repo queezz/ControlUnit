@@ -68,6 +68,14 @@ flight ends within its timeout. A box that never answers leaves this thread
 looking quietly and nothing else (see
 [the current box](../hardware/current-box.md)).
 
+From 4.38.0 a third, `HVLogger` (`controlunit/devices/kikusui.py`, owned
+by `MainApp._hv_logger`), reads the target's HV supply. It is the Kikusui
+recorder itself with a read-only client, its own file and its own Log
+signal, `hv_message`, and no application context at all. It is started
+after the current box, published on the same 500 ms timer, and stopped
+after it, after every hardware worker. It carries no press: nothing on any
+thread can hand it a write (see [the HV supply](../hardware/kikusui-hv.md)).
+
 From 4.37.0 `idle_sampling_timer`, a 1 s `QTimer` on the main thread, asks
 whether the rig is idle from what that thread already holds: the Kikusui
 snapshot, the `RigStatus` setpoints and the last delivered Ip. On an idle

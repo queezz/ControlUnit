@@ -143,6 +143,35 @@
             </div>
             {% endfor %}
 
+            {# The HV bias supply, the second Kikusui: a PWR401H on the target,
+               read over the LAN and never written to (queezz, 2026-12-18,
+               relayed by the Mizuno session: "Ask ControlUnit to be ready for
+               another one"). Its two cards come last on the strip, so their
+               arrival moves no card already there, and like the current box
+               they are absent, out of the pills, until the supply has
+               answered a poll since the program started.
+
+               The current is in milliamperes, because the target draws 1 to
+               3 mA, and in the fewest digits that keep the supply's own
+               answer: its meter is built for amperes, and a padded number
+               would claim a resolution nobody has measured (`paintHV`).
+
+               Not on the folded line: that row is already full on a 320px
+               phone, and the HV supply is not on it until queezz says where
+               it goes. #}
+            {% for key, name, unit in [('Uhv', 'HV V', 'V'), ('Ihv', 'HV I', 'mA')] %}
+            <div class="readout" data-hv-readout="{{ key }}" style="--pen: {{ hv_pen }}"
+                 role="button" tabindex="0" aria-pressed="true"{% if not hv_seen %} data-absent hidden{% endif %}>
+                <span class="sr-only">Hide</span>
+                <span class="readout-cap">
+                    <span class="readout-name">{{ name }}</span>
+                    <span class="readout-note" data-role="readout-note"></span>
+                </span>
+                <span class="readout-value mono" data-role="value">—</span>
+                <span class="readout-unit mono">{{ unit }}</span>
+            </div>
+            {% endfor %}
+
             {# A press on a card hides it, in Operate and Observe (queezz,
                2026-10-07: "when operating, I wanted a click to toggle the big
                digit screens for gauges and ADC readings. For some regimes I

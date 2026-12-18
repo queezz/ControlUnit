@@ -1,3 +1,32 @@
+## 4.38.0 — 2026-12-18
+
+queezz, in the Mizuno session, relayed here: "In the meantime, I want to
+swap HV PSU to our Kikusui. Ask ControlUnit to be ready for another one",
+and "Our HV Kikusui is PWR, 650V", a PWR401H by Kikusui's lineup table. Not
+deployed, like 4.36.0 and 4.37.0.
+
+- **The target's HV supply is read over the LAN, read only.** A second
+  Kikusui recorder (`HVLogger`) reads the PWR401H's voltage, current,
+  output state, settings and status words, the cathode's eight queries,
+  into `hv_<stamp>.csv` beside the run. Its client cannot write: `OUTP 0`
+  and `OUTP 1` are refused before a byte is sent, and Stop all outputs does
+  not reach it. It needs `~/.controlunit/kikusui_hv.yml` on the Pi (`host:`,
+  and `serial:` once known); without one nothing happens and nothing is
+  said.
+- **Neither supply is taken for the other.** `*IDN?` must name the PWR401H
+  on the HV address and the PWR401L on the cathode's, before anything is
+  asked or written; a serial in the HV file must match. An address that
+  answers as another instrument is said once in the Log and not recorded.
+- **Quiet until it answers.** A supply that is off or not on the LAN
+  leaves no file, no line and no card. Once it has answered, the web strip
+  gains **HV V** and **HV I** at its end, in a magenta pen, and the Qt
+  value browser `Uhv` and `Ihv`. HV I is in mA, and both are written in the
+  fewest digits that keep the supply's own answer, because its meter is
+  built for amperes and its resolution at 1 to 3 mA is not yet measured.
+- The cathode recorder is unchanged in what it writes and says; its
+  Log wording, file prefix and identity check are now class attributes the
+  HV recorder overrides. [The HV supply over LAN](../docs/hardware/kikusui-hv.md).
+
 ## 4.37.0 — 2026-12-18
 
 queezz, through the pihti-log session, after the rig went on recording at
