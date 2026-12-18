@@ -14,6 +14,13 @@ is in the lab vault, `HowTos/Kikusui HV supply on the LAN.md`. Use DHCP
 (CF61 = `110`): see [Its address](kikusui-lan.md#its-address) for what a
 hand-typed address did to the cathode supply in November.
 
+**A dark LAN lamp is CF40.** On 2026-12-18 the PWR401H's front LAN lamp
+stayed dark while its rear port showed a link (green) and traffic (amber)
+and CF61 already read `110`: the interface itself was off. queezz: "It was
+C40". CF40 to ON, then apply, as step 2 and 4 of the cathode's steps say.
+The lamp then reads as it does on the cathode supply: green on the network,
+red an address already taken.
+
 ## What ControlUnit does with it
 
 - **It reads, and never writes.** Each poll is the cathode's eight queries:
