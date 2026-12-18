@@ -102,9 +102,11 @@ Stop and Start acquisition to pick it up.
 **Where it is now.** 2026-12-18, about 20:05, read from the Pi:
 `PWR401H-00100.local` resolved to **`10.249.254.20`**. The neighbour table
 gave MAC `00:0f:ce:04:4e:ca`, Kikusui's prefix like the cathode's, and it
-answered ping. The cathode supply was still at `.28`. The Pi had no
-`kikusui_hv.yml` yet, so 4.39.0, deployed at 19:42 that day, leaves the
-supply alone until one is written.
+answered ping. The cathode supply was still at `.28`. On queezz's word,
+`kikusui_hv.yml` was written on the Pi at 20:17 with `host:
+10.249.254.20` and `serial: ZJ000100` (mode 600; the Pi's loader read it
+back). 4.39.0, deployed at 19:42 that day, was already recording a run by
+then, so the supply is first read at the Start after that run.
 
 ## A biased target is work
 
