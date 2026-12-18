@@ -28,13 +28,20 @@ function page({seen = false} = {}) {
         if (selector.indexOf('data-fold-box') !== -1) return fold;
         return null;
     }};
-    const context = vm.createContext({root,
+    const timers = [];
+    const window = {
+        setTimeout: (fn, ms) => { timers.push({fn, ms}); return timers.length; },
+        clearTimeout: (id) => { if (id && timers[id - 1]) timers[id - 1].fn = null; }
+    };
+    const context = vm.createContext({root, window,
         valueHtml: (v, unit) => (v === null ? '—' : String(v) + ' ' + unit),
         foldValue: (v) => v.toFixed(2),
         paintHidden: () => { repaints += 1; }});
     const source = fs.readFileSync(path.join(__dirname, '../controlunit/web/static/js/live.js'), 'utf8');
     vm.runInContext(source.slice(source.indexOf('    var BOX_TAGS'), source.indexOf('    function pollState()')), context);
-    return {paint: context.paintCurrentBox, card, fold, attrs,
+    return {paint: context.paintCurrentBox, card, fold, attrs, timers,
+        fire: () => { const live = timers.filter((x) => x.fn); const last = live[live.length - 1];
+                      if (last) { const fn = last.fn; last.fn = null; fn(); } return last; },
         absent: () => Object.prototype.hasOwnProperty.call(attrs, 'data-absent'),
         value: () => value.innerHTML, word: () => note.textContent,
         folded: () => foldValue.textContent, repaints: () => repaints};
@@ -103,4 +110,32 @@ test('a restarted program that has not seen the box takes the card away again', 
     assert.equal(p.card.hidden, true);
     assert.equal(p.fold.hidden, true);
     assert.equal(p.repaints(), 1);
+});
+
+test('a fresh reading runs out on the page when no answer follows', () => {
+    const p = page();
+    p.paint({seen: true, status: 'ok', current_a: 0.5, sample_status: 'ok', wire: 'anode',
+             age_s: 0.5, stale_after_s: 3.0});
+    assert.equal(p.value(), '0.5 A');
+    const timer = p.fire();
+    assert.equal(timer.ms, 2500);
+    assert.equal(p.value(), '—');
+    assert.equal(p.word(), 'stale');
+    assert.equal(p.card.dataset.lost, 'true');
+    assert.equal(p.absent(), false);
+});
+
+test('a new answer cancels the old expiry', () => {
+    const p = page({seen: true});
+    p.paint({seen: true, status: 'ok', current_a: 0.5, sample_status: 'ok', age_s: 0, stale_after_s: 3});
+    p.paint({seen: true, status: 'ok', current_a: 0.6, sample_status: 'ok', age_s: 0, stale_after_s: 3});
+    assert.equal(p.timers.filter((x) => x.fn).length, 1);
+});
+
+test('a bad sample with no number is dimmed and says so', () => {
+    const p = page({seen: true});
+    p.paint({seen: true, status: 'ok', current_a: null, sample_status: 'garbled', wire: 'anode'});
+    assert.equal(p.value(), '—');
+    assert.equal(p.word(), 'garbled');
+    assert.equal(p.card.dataset.lost, 'true');
 });

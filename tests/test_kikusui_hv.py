@@ -204,7 +204,10 @@ def test_a_supply_that_never_answers_leaves_no_file_and_no_line(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_cathode_supply_on_the_hv_address_is_said_once_and_not_recorded(tmp_path):
+def test_the_cathode_supply_on_the_hv_address_is_said_once_and_left_alone(tmp_path):
+    """Asked once, said once, and not asked again this run: every retry
+    would be another SCPI connection to the cathode supply, whose own
+    recorder holds one (review of 2026-12-18)."""
     supply = FakeSupply()  # a PWR401L
     said, message = collect()
     logger = HVLogger(HVConfig(host="127.0.0.1", port=supply.port, interval_s=0.1, retry_s=1),
@@ -212,16 +215,87 @@ def test_the_cathode_supply_on_the_hv_address_is_said_once_and_not_recorded(tmp_
     logger._wait = lambda seconds: time.sleep(0.02)
     try:
         logger.start()
-        wait_until(lambda: supply.log.count("*IDN?") >= 3)
+        wait_until(lambda: not logger.thread.is_alive())
+        time.sleep(0.2)
     finally:
         assert logger.stop()
         supply.close()
     assert said == [
-        "HV Kikusui not recorded: 127.0.0.1 answered as 'KIKUSUI,PWR401L,FAKE,1'"
-        " (Expected a KIKUSUI PWR401H); check kikusui_hv.yml"
+        "HV Kikusui not read further this run: 127.0.0.1 answered as"
+        " 'KIKUSUI,PWR401L,FAKE,1' (Expected a KIKUSUI PWR401H);"
+        " check kikusui_hv.yml, then Stop and Start"
     ]
     assert list(tmp_path.iterdir()) == []
-    assert set(supply.log) == {"*IDN?"}
+    assert supply.log == ["*IDN?"]
+    assert logger.snapshot()["status"] == "stopped" and logger.snapshot()["file"] == ""
+
+
+def test_the_file_is_named_to_the_web_only_once_it_exists(tmp_path):
+    said, message = collect()
+    client = Scripted(["miss", "miss", "ok"])
+    logger = HVLogger(HVConfig(host="127.0.0.1", interval_s=0.1, retry_s=1),
+                      adc_file(tmp_path), message, client=client)
+    assert logger.snapshot()["file"] == ""
+    logger._wait = lambda seconds: time.sleep(0.005)
+    logger.start()
+    try:
+        wait_until(lambda: logger.path.exists())
+        wait_until(lambda: logger.snapshot()["file"].endswith("hv_20261218_150000.csv"))
+    finally:
+        assert logger.stop()
+
+
+class FullDisk:
+    """A file that takes its header and then fails, close included."""
+
+    def __init__(self):
+        self.closed = False
+
+    def write(self, text):
+        return len(text)
+
+    def flush(self):
+        raise OSError(28, "No space left on device")
+
+    def close(self):
+        self.closed = True
+        raise OSError(28, "No space left on device")
+
+
+@pytest.mark.parametrize("kind", ["cathode", "hv"])
+def test_a_full_disk_stops_the_recorder_and_still_says_stopped(tmp_path, monkeypatch, kind):
+    """The review of 2026-12-18 found the rewritten loop's `finally` closing
+    the file first: a close that failed skipped the rest, the snapshot never
+    said stopped and the socket stayed open."""
+    import threading
+
+    escaped = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: escaped.append(args.exc_value))
+    said, message = collect()
+    client = Scripted([])
+    client.closed = 0
+
+    def close():
+        client.closed += 1
+
+    client.close = close
+    if kind == "hv":
+        logger = HVLogger(HVConfig(host="127.0.0.1", interval_s=0.1), adc_file(tmp_path),
+                          message, client=client)
+    else:
+        logger = KikusuiLogger(kikusui.KikusuiConfig(host="127.0.0.1", interval_s=0.1),
+                               adc_file(tmp_path), message, client=client)
+    disk = FullDisk()
+    monkeypatch.setattr(logger, "_open_file", lambda: (disk, csv.DictWriter(disk, fieldnames=logger.COLUMNS)))
+    logger._wait = lambda seconds: time.sleep(0.005)
+    logger.start()
+    logger.thread.join(3)
+    assert not logger.thread.is_alive()
+    assert escaped == []
+    assert logger.snapshot()["status"] == "stopped"
+    assert disk.closed and client.closed >= 1
+    label = "HV Kikusui" if kind == "hv" else "Kikusui"
+    assert any(line.startswith(f"{label} recording STOPPED: [Errno 28]") for line in said)
 
 
 class Scripted:

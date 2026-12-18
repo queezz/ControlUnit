@@ -111,13 +111,23 @@ holds what is still undecided or unbuilt.
   ungated safety press, kept out of Stop all outputs unless he says so.
   Safe default: read only, as built.
 
+- Should a session asked to stop the program still refuse while only the
+  HV supply's output is on? — the owner's call, asked 2026-12-18. AGENTS.md
+  has a session refuse a stop "while an output is live", because a killed
+  process leaves the DACs holding; since 4.38.0 the HV supply's output
+  read on is a live output, but this program cannot zero it and a stop
+  leaves it as it was. Stakes: refusing keeps a session from stopping the
+  program during a target experiment; allowing would let it stop the
+  recording of one. Recommendation: keep refusing; it errs toward not
+  interrupting a run. Safe default: refuse, as the rule now reads.
+
 ## Work only queezz can do
 
 - Deploy 4.36.0, the slower PID, and read the first run on it — owner
   work pending (`.agents/log/2026-12-17-softer-pid.md`). Committed
   locally, not pushed or pulled; 4.37.0 (the idle step-down of fast
   sampling, `.agents/log/2026-12-18-idle-sampling.md`) sits on top and
-  goes with it, and 4.38.0 (the HV supply, read only, inert without
+  goes with it, and 4.38.0 and 4.38.1 (the HV supply, read only, inert without
   `kikusui_hv.yml`; `.agents/log/2026-12-18-hv-kikusui.md`) on that. After the deploy, the rig's Log should show one
   "ADC sampling 0.01 s -> 10 s" line half an hour after a run's outputs
   are off, and a "back to" line when the next run's supply comes on. With it, the students' test from the
@@ -265,6 +275,13 @@ holds what is still undecided or unbuilt.
   or queezz says a recorded offset should be written beside the runs.
 
 ## Ready to build
+
+- Stop the three LAN recorders together, not one after another.
+  `terminate_existing_threads` joins the Kikusui, the current box and the
+  HV supply in turn, each for up to `timeout_s + 0.5`: about 4.5 s on the
+  main thread when all three are mid-timeout (review of 2026-12-18). Set
+  all three stopping first, then join. Done when: a test with three
+  recorders each blocked in a read stops in about one timeout.
 
 - From the audit of the student runs, 2026-10-22 to 11-13 (2026-11-13;
   vault note "Student runs audit 2026-10-22 to 11-13" has the times and

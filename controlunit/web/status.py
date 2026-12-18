@@ -106,19 +106,25 @@ HV_PEN = "#e040d0"
 
 
 def short_number(value, scale=1):
-    """A reading in the fewest characters that keep every digit it has,
-    and none it has not: 0.0012 A at a scale of 1000 is `1.2`, 650.0 is
-    `650`. None for anything that is not a finite number.
+    """A reading in the fewest characters that keep its digits, up to six
+    significant and six decimals, and add none: 0.0012 A at a scale of 1000
+    is `1.2`, 650.0 is `650`, never an exponent. None for anything that is
+    not a finite number. The page's `shortNumber` (live.js) writes the
+    same text for the same number.
 
     For the HV supply, whose meter is built for amperes and is read at a
     few milliamperes: a fixed format would print digits it never gave.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if not math.isfinite(value):
+    try:
+        rounded = float(format(round(value * scale, 6), ".6g"))
+    except (OverflowError, ValueError):
         return None
-    text = format(round(value * scale, 6), ".6g")
-    return "0" if text in ("0", "-0") else text
+    if not math.isfinite(rounded):
+        return None
+    text = format(rounded, "f").rstrip("0").rstrip(".")
+    return "0" if text in ("", "0", "-0") else text
 
 
 def sidecar_epoch(text):
@@ -342,6 +348,9 @@ class RigStatus:
         if result["status"] == "ok":
             result["current_a"] = source.get("current_a")
             result["sample_status"] = str(source.get("sample_status") or "")
+            # How long the page may show it if no answer follows.
+            result["age_s"] = age
+            result["stale_after_s"] = source.get("stale_after_s")
         # The run's file name, never the host's directory.
         result["file"] = str(source.get("file") or "").replace("\\", "/").rsplit("/", 1)[-1]
         return result
@@ -373,6 +382,9 @@ class RigStatus:
             for key in ("voltage_v", "current_a", "output_on"):
                 result[key] = source.get(key)
             result["identity"] = str(source.get("identity") or "")
+            # How long the page may show it if no answer follows.
+            result["age_s"] = age
+            result["stale_after_s"] = source.get("stale_after_s")
         elif source.get("error"):
             result["error"] = str(source.get("error"))[:240]
         # The run's file name, never the host's directory.
@@ -805,7 +817,9 @@ def data_state(snapshot):
 #: The outputs the rig can be holding, in the order a person would say
 #: them, each with the plain words that name it. Every one of them is a
 #: setpoint the main thread already records; nothing here reaches for a
-#: worker or a device.
+#: worker or a device. The HV supply's output, which this program reads
+#: and does not set, is added after them by `live_outputs`, and only while
+#: a run is recording: Stop ends its recorder and so its "live".
 #:
 #: `cathode_mv` is beside `plasma_a` and not folded into it because they are
 #: two different ways for the cathode to be driven: the PID holds a current,
@@ -822,7 +836,8 @@ LIVE_OUTPUTS = (
 #: What the rig is doing, in three words a person can act on. `stopped` is
 #: nothing running and nothing driven; `measuring` is recording with every
 #: output at zero; `outputs live` is at least one output holding something,
-#: whether or not anything is being recorded.
+#: whether or not anything is being recorded (the HV supply only while
+#: recording: it is read by a run's recorder).
 OPERATING_STOPPED = "stopped"
 OPERATING_MEASURING = "measuring"
 OPERATING_LIVE = "outputs live"

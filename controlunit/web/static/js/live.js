@@ -716,8 +716,26 @@
         connected: "connected", stopped: "stopped", idle: "stopped",
         unreachable: "unreachable"};
 
+    /* When a fresh reading on the page runs out if no answer follows, as
+       the cathode's cards do (`kikusuiExpiry`): a fetch that hangs, or a
+       phone that lost the WiFi, still ends in a dash and "stale" rather
+       than an old number standing as live (review of 2026-12-18). */
+    function expiry(previous, reading, then) {
+        window.clearTimeout(previous);
+        if (typeof reading.age_s !== "number" || typeof reading.stale_after_s !== "number") return null;
+        return window.setTimeout(then, Math.max(1, (reading.stale_after_s - reading.age_s) * 1000));
+    }
+
+    var boxExpiry = null;
+
     function paintCurrentBox(box) {
         var b = box || {status: "idle"};
+        window.clearTimeout(boxExpiry);
+        if (b.status === "ok") {
+            boxExpiry = expiry(boxExpiry, b, function () {
+                paintCurrentBox({seen: b.seen, status: "stale", wire: b.wire});
+            });
+        }
         var card = root.querySelector('.readout[data-box-readout]');
         var fold = root.querySelector('[data-fold-box]');
         /* A page that cannot reach the rig leaves the box where it was: it
@@ -737,7 +755,8 @@
             ? (b.sample_status && b.sample_status !== "ok" ? b.sample_status : b.wire || "")
             : BOX_TAGS[b.status] || "unavailable";
         if (card) {
-            card.dataset.lost = b.status === "ok" ? "false" : "true";
+            /* Dimmed whenever there is no number, a bad sample's included. */
+            card.dataset.lost = number === null ? "true" : "false";
             card.querySelector('[data-role="value"]').innerHTML = valueHtml(number, "A");
             var note = card.querySelector('[data-role="readout-note"]');
             if (note) note.textContent = word;
@@ -767,8 +786,16 @@
         return text === "-0" ? "0" : text;
     }
 
+    var hvExpiry = null;
+
     function paintHV(hv) {
         var h = hv || {status: "idle"};
+        window.clearTimeout(hvExpiry);
+        if (h.status === "ok" || h.status === "dummy") {
+            hvExpiry = expiry(hvExpiry, h, function () {
+                paintHV({seen: h.seen, status: "stale"});
+            });
+        }
         var cards = Array.prototype.slice.call(
             root.querySelectorAll('.readout[data-hv-readout]'));
         /* A page that cannot reach the rig leaves the cards where they

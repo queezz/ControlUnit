@@ -171,18 +171,28 @@ def parse_reply(data, address):
             return None
         if reply.get("kind") != KIND or not reply.get("id"):
             return None
-        http = int(reply.get("http", 80))
-        if not 1 <= http <= 65535:
+        # A whole number, never a boolean or an infinity: `1e999` is JSON's
+        # way to an infinite float, and `int()` of that raised
+        # OverflowError, which ended the recorder (review of 2026-12-18).
+        http = _whole(reply.get("http", 80))
+        if http is None or not 1 <= http <= 65535:
             return None
+        # Whatever the LAN sends goes into the Log, which is ASCII on the
+        # rig's Latin-1 locale: anything else is written as `?`.
         return Found(
-            id=str(reply["id"])[:40],
-            name=str(reply.get("name") or reply["id"])[:40],
-            fw=str(reply.get("fw", ""))[:20],
+            id=_printable(reply["id"], 40),
+            name=_printable(reply.get("name") or reply["id"], 40),
+            fw=_printable(reply.get("fw", ""), 20),
             address=address,
             http=http,
         )
-    except (ValueError, TypeError, AttributeError):
+    except (ValueError, TypeError, AttributeError, OverflowError):
         return None
+
+
+def _printable(value, limit):
+    """Printable ASCII, a `?` for anything else, at most `limit` long."""
+    return "".join(c if " " <= c <= "~" else "?" for c in str(value)[:limit])
 
 
 def _default_route_address():
@@ -266,7 +276,10 @@ def read_box(box, since, timeout):
 def _finite(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    value = float(value)
+    try:
+        value = float(value)
+    except OverflowError:  # a JSON integer past a float's range
+        return None
     return value if math.isfinite(value) else None
 
 
@@ -384,7 +397,12 @@ class CurrentBoxLogger:
         finally:
             target, self._target = self._target, None
             if target is not None:
-                target.close()
+                # A full disk fails the close's own flush too; that must
+                # not keep the snapshot from saying stopped.
+                try:
+                    target.close()
+                except OSError:
+                    pass
             self._publish({"status": "stopped"})
 
     # -- finding and reading -------------------------------------------------
@@ -483,6 +501,7 @@ class CurrentBoxLogger:
                 continue
 
             before = time.monotonic()
+            asked_since = since
             try:
                 reply, asked, answered = self._read(box, since, self.config.timeout_s)
             except (OSError, ValueError, UnicodeError, http.client.HTTPException):
@@ -495,7 +514,11 @@ class CurrentBoxLogger:
                         f" or out of WiFi's reach); checking every {self.config.retry_s:g} s"
                     )
                     self._publish({"status": "lost"})
-                self._wait(self.config.retry_s if failures >= self.LOST_AFTER else self.config.poll_s)
+                # `retry_s` after every miss, as the Kikusui waits: LOST
+                # comes after about ten seconds of silence, not three
+                # quick misses on a WiFi that dropped one answer. Nothing
+                # is lost meanwhile; the box keeps its samples.
+                self._wait(self.config.retry_s)
                 continue
             if self.stopping.is_set():
                 break
@@ -529,8 +552,8 @@ class CurrentBoxLogger:
 
             this_scale = (reply.get("zero_counts"), reply.get("volts_per_amp"))
             if this_scale != scale:
-                change = "zero_counts {} -> {}; volts_per_amp {} -> {}".format(
-                    scale[0], this_scale[0], scale[1], this_scale[1])
+                change = _printable("zero_counts {} -> {}; volts_per_amp {} -> {}".format(
+                    scale[0], this_scale[0], scale[1], this_scale[1]), 160)
                 self._event("scale", change)
                 self.message("Current box scale changed: " + change)
                 scale = this_scale
@@ -554,7 +577,7 @@ class CurrentBoxLogger:
             # same.
             box_now = _finite(reply.get("now_ms"))
             offset = None if box_now is None else (asked + answered) / 2 - box_now / 1000
-            newest, last_seq = self._write_samples(reply, offset)
+            newest, last_seq, newest_epoch = self._write_samples(reply, offset)
             self._target.flush()
             if last_seq is not None:
                 since = last_seq
@@ -562,10 +585,14 @@ class CurrentBoxLogger:
                 seq = _whole(reply.get("seq"))
                 since = seq if seq is not None else 0
             if newest is not None:
-                self._publish(newest, time.monotonic())
+                # Aged by the sample's own time, not by when it arrived:
+                # catching up after an outage, the newest of a reply can
+                # be minutes old, and must read stale, not live.
+                age = max(0.0, time.time() - newest_epoch)
+                self._publish(newest, time.monotonic() - age)
             elif self._latest.get("status") != "ok":
                 self._publish({"status": "connected"})
-            if len(reply["samples"]) >= READING_MAX:
+            if len(reply["samples"]) >= READING_MAX and since != asked_since:
                 continue  # more are waiting: ask again at once
             self._wait(self.config.poll_s - (time.monotonic() - before))
 
@@ -577,7 +604,7 @@ class CurrentBoxLogger:
             raise ValueError("The box sends no current channel")
         at_current = channels.index("current")
         at_raw = channels.index("raw") if "raw" in channels else None
-        newest = last_seq = None
+        newest = last_seq = newest_epoch = None
         for sample in reply["samples"]:
             if not isinstance(sample, list) or len(sample) < 3 + len(channels):
                 continue
@@ -597,4 +624,5 @@ class CurrentBoxLogger:
             if seq is not None:
                 last_seq = seq
             newest = {"status": "ok", "sample_status": status, "current_a": amperes, "date": date}
-        return newest, last_seq
+            newest_epoch = epoch
+        return newest, last_seq, newest_epoch

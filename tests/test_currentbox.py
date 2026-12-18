@@ -9,6 +9,7 @@ there leaves: one companion file on the ADC file's clock, and one line each
 when it is found, lost, back or restarted.
 """
 
+import csv
 import json
 import socket
 import threading
@@ -466,3 +467,106 @@ def test_enabled_false_starts_no_recorder_and_says_nothing(monkeypatch, tmp_path
     monkeypatch.setattr(main_module, "load_currentbox_config", wrong)
     main_module.MainApp._start_currentbox_logging(app)
     assert said == ["Current box not looked for: currentbox.yml not read (unknown key wier)"]
+
+
+# -- from the review of 2026-12-18 ---------------------------------------------
+
+
+def _discovery_reply(http_literal, id_text="cb1"):
+    return ('{"proto":"labkeeper/1","kind":"currentbox","id":%s,"http":%s}'
+            % (json.dumps(id_text), http_literal)).encode("utf-8")
+
+
+@pytest.mark.parametrize("http", ["1e999", "true", '"80"', "0", "70000", "80.5", "-Infinity"])
+def test_a_malformed_port_is_no_box_and_never_an_error(http):
+    """`int()` of JSON's `1e999` raised OverflowError, which escaped
+    discovery and ended the recorder for the run without a word."""
+    assert currentbox.parse_reply(_discovery_reply(http), "10.0.0.7") is None
+
+
+def test_what_a_box_calls_itself_reaches_the_log_as_ascii():
+    found = currentbox.parse_reply(_discovery_reply("80", "cb-µ電流"), "10.0.0.7")
+    assert found.id == "cb-???" and found.name.isascii() and found.fw.isascii()
+
+
+def test_a_number_past_a_float_s_range_is_no_number():
+    assert currentbox._finite(10 ** 400) is None
+
+
+def test_a_full_reply_that_does_not_move_on_waits_before_asking_again(tmp_path):
+    """Sample numbers the recorder cannot read leave `since` where it was;
+    asking again at once was a loop of hundreds of requests a second."""
+    t0 = 1797173847482
+    bad = [["7", t0 + 500, 0.1, 1, "ok"]] * currentbox.READING_MAX
+    answers = [reply([], seq=1, now_ms=t0), reply(bad, seq=7, now_ms=t0 + 600),
+               reply(bad, seq=7, now_ms=t0 + 1200)]
+    logger, script, _ = recorder(tmp_path, answers)
+    waits = []
+    logger._wait = waits.append
+    run_through(logger)
+    # A poll's wait after each reply, and the retry after the script ended.
+    assert len(waits) == 4
+    assert script.asked[1:] == [1, 1, 1]
+
+
+def test_a_miss_waits_retry_s_so_lost_takes_about_ten_seconds(tmp_path):
+    t0 = 1797173847482
+    answers = [reply([], seq=1, now_ms=t0), OSError("timed out"),
+               reply([[2, t0 + 500, 0.1, 1, "ok"]], now_ms=t0 + 600)]
+    logger, _, _ = recorder(tmp_path, answers, retry_s=5.0)
+    waits = []
+    logger._wait = waits.append
+    run_through(logger)
+    assert waits[1] == 5.0
+
+
+def test_a_catch_up_reply_reads_stale_until_it_reaches_now(tmp_path):
+    """After an outage the first reply holds the oldest samples the box
+    kept. Its newest was published as live, minutes old."""
+    now_ms = 1797173847482
+    offset = time.time() - now_ms / 1000   # this computer's clock, the box's plus this
+    old = [[n, now_ms - 380000 + n * 500, 0.1, 1, "ok"] for n in range(2, 5)]
+    fresh = [[5, now_ms - 200, 0.2, 2, "ok"]]
+    answers = [reply([], seq=1, now_ms=now_ms), reply(old, now_ms=now_ms), reply(fresh, now_ms=now_ms)]
+    logger, _, _ = recorder(tmp_path, answers, offset_s=offset)
+    seen = []
+    keep = logger._publish
+
+    def publish(row, received=None):
+        keep(row, received)
+        if row.get("status") == "ok":
+            seen.append((row["current_a"], logger.snapshot()["status"]))
+
+    logger._publish = publish
+    run_through(logger)
+    assert seen == [(0.1, "stale"), (0.2, "ok")]
+
+
+def test_a_full_disk_ends_the_box_s_run_and_still_says_stopped(tmp_path):
+    class FullDisk:
+        closed = False
+
+        def write(self, text):
+            return len(text)
+
+        def flush(self):
+            raise OSError(28, "No space left on device")
+
+        def close(self):
+            FullDisk.closed = True
+            raise OSError(28, "No space left on device")
+
+    t0 = 1797173847482
+    answers = [reply([[2, t0 + 500, 0.1, 1, "ok"]], now_ms=t0 + 600)]
+    logger, _, messages = recorder(tmp_path, answers)
+    disk = FullDisk()
+
+    def open_full(box, scale):
+        logger._target = disk
+        logger._writer = csv.DictWriter(disk, fieldnames=logger.COLUMNS)
+
+    logger._open = open_full
+    run_through(logger)   # nothing escapes
+    assert FullDisk.closed
+    assert logger.snapshot()["status"] == "stopped"
+    assert any(m.startswith("Current box recording STOPPED: [Errno 28]") for m in messages)

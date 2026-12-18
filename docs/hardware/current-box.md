@@ -43,10 +43,11 @@ The current head Rev A is documented in `labkeeper-boards`,
 The box speaks the TC logger's network contract (`tclogger`,
 `docs/labkeeper.md`):
 
-- **Discovery.** At each Start of acquisition the rig sends one UDP datagram,
-  `labkeeper?`, to port 4189: to the broadcast address, or to the
-  address in `currentbox.yml` when one is set. It repeats every 30 s until a
-  current box answers. Other LabKeeper boxes answer too and are passed over.
+- **Discovery.** At each Start of acquisition the rig sends the UDP
+  datagram `labkeeper?` to port 4189: twice, to `255.255.255.255` and to
+  its own /24's broadcast address, or once, to the address in
+  `currentbox.yml` when one is set. It repeats every 30 s until a current
+  box answers. Other LabKeeper boxes answer too and are passed over.
 - **Readings.** Once a box answers, the rig asks it each second for
   `GET /api/reading?since=<seq>`, the samples after the last one it has.
 - **Read only.** The rig never starts a run on the box, sets its interval or
@@ -67,8 +68,13 @@ columns." So a box that never answers leaves:
 - no card on the web page,
 - no row on the Control dock.
 
-The rig still looks for it quietly, one datagram every 30 s while a run
-records.
+The rig still looks for it quietly, every 30 s while a run records.
+
+A dummy run (`lab controlunit-dummy`) looks for the box too: the box is
+only ever read, over HTTP, which any number of readers may do, and that is
+how its card is looked at off the rig. On the lab network a dummy run does
+find the real box and records it beside dummy ADC rows; `enabled: false`
+in that machine's `currentbox.yml` stops it.
 
 ### There: one file and four kinds of Log line
 

@@ -1482,7 +1482,8 @@ class MainApp(QtCore.QObject, UIWindow):
                            label in Graph.SCREEN_PROMINENT])
         values.extend(self._cathode_readouts())
         # The current box fills the third row's free cell, so its coming
-        # moves nothing already on the dock.
+        # moves nothing already on the dock, unless the HV supply came first
+        # this session: then the box's cell pushes Uhv and Ihv along once.
         values.extend(self._currentbox_readouts())
         # The HV supply after everything else, so its coming moves nothing.
         values.extend(self._hv_readouts())
@@ -1502,7 +1503,7 @@ class MainApp(QtCore.QObject, UIWindow):
 
     def _currentbox_readouts(self):
         """The box's current for the value browser, once it has answered:
-        a number while the reading is fresh and its sample good, a dash
+        a number while the reading is fresh and its sample carries one, a dash
         otherwise. Nothing at all before the box has ever answered."""
         snapshot = getattr(self, "_currentbox_snapshot", None) or {}
         if not getattr(self, "_currentbox_seen", False):
@@ -1526,6 +1527,11 @@ class MainApp(QtCore.QObject, UIWindow):
             return
         if not config.enabled:
             return
+        # No dummy-hardware gate, unlike the two supplies': the box is only
+        # ever asked over HTTP, which any number of readers may do, and a
+        # dummy run is how its card is looked at off the rig. A dummy run
+        # on the lab network does find the real box and record it beside
+        # dummy ADC rows; `enabled: false` in currentbox.yml stops that.
         try:
             logger = CurrentBoxLogger(config, self.savepaths["ADC"], self.currentbox_message.emit)
             logger.start()
@@ -1543,7 +1549,7 @@ class MainApp(QtCore.QObject, UIWindow):
             self._currentbox_logger = None
             self._publish_currentbox(logger.snapshot())
         else:
-            self.log_message("Current box recorder is still stopping; the next run will not read it")
+            self.log_message("Current box recorder is still stopping; a Start before it ends will not read the box")
 
     def _publish_hv(self, snapshot):
         """The HV supply's newest poll to the value browser and the web
@@ -1614,7 +1620,7 @@ class MainApp(QtCore.QObject, UIWindow):
             self._hv_logger = None
             self._publish_hv(logger.snapshot())
         else:
-            self.log_message("HV Kikusui recorder is still stopping; the next run will not read it")
+            self.log_message("HV Kikusui recorder is still stopping; a Start before it ends will not read the supply")
 
     def _start_kikusui_logging(self):
         """Optional telemetry; a missing/broken LAN must not stop manual acquisition."""
@@ -2715,9 +2721,10 @@ class MainApp(QtCore.QObject, UIWindow):
                 minutes = self._idle_sampling.idle_after / 60.0
                 self.log_message(
                     f"ADC sampling {chosen:g} s -> {said[1]:g} s: the rig has been"
-                    f" idle for {minutes:g} min (supply outputs off, no plasma,"
-                    f" no output set). {chosen:g} s comes back as soon as a"
-                    " supply's output is on, an output is set or the plasma lights"
+                    f" idle for {minutes:g} min (the cathode supply's output off,"
+                    f" no plasma, no output live). {chosen:g} s comes back as soon"
+                    " as the cathode supply's output is on, an output is live or"
+                    " the plasma lights"
                 )
             else:
                 self._apply_sampling(said[1])

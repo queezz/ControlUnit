@@ -29,15 +29,21 @@ hand-typed address did to the cathode supply in November.
   cathode's client demands `PWR401L` before a poll or a press. With a
   `serial:` in the file, the serial must match too. Within a run a
   reconnection to another unit is refused as before. An address that
-  answers as another instrument is said once in the Log:
-  `HV Kikusui not recorded: <address> answered as '<its *IDN?>' (...); check kikusui_hv.yml`.
+  answers as another instrument is said once in the Log, and is not asked
+  again this run, because every retry would open another SCPI connection
+  to whatever answered, the cathode supply included:
+  `HV Kikusui not read further this run: <address> answered as '<its *IDN?>' (...); check kikusui_hv.yml, then Stop and Start`.
 - **Its own file**, `hv_<stamp>.csv` beside `cu_<stamp>.csv`, schema
   `controlunit-kikusui-hv/v1`: the cathode file's columns without the
   cathode's command and PID target. Nothing that reads `kikusui_*.csv`
   picks it up. The header names the supply and says it is read only.
 - **Quiet until it answers.** The supply is off whenever the target is not
   biased. A run with it off, unplugged or not yet on the LAN leaves no
-  file, no Log line and no card. The file opens at the first answer, with
+  file and no Log line, and no card until it has answered once since the
+  program started; after that its cards stay, saying why they have no
+  number (`LAN lost`, `stale`, `stopped`), until the program restarts.
+  `/api/state` names the file only once it exists. The file opens at the
+  first answer, with
   `HV Kikusui telemetry file: hv_<stamp>.csv`, the settings, and
   `HV Kikusui telemetry connected (ok): KIKUSUI,PWR401H,<serial>,<firmware>`,
   which is where the serial can be read if nobody has yet. After that an

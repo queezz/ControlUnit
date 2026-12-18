@@ -118,3 +118,39 @@ The Mizuno session's note from its 12-17 analysis: Bu read -3.19 and
 ZERO, not adjusted"). Written into directions as owner work at the gauge;
 the page already marks a negative Bu "below zero" and offers Zero Bu for
 the display.
+
+## The review, and 4.38.1
+
+queezz: "run a full code review for bugs and seams, fresh subagents. Fable
+and Opus? Different roles?" Two fresh agents over 0e555f6, f43fc32 and
+e6f867c, read only: Opus line by line for bugs, Fable for the seams between
+recorder thread, main thread, web state, page, rig state and docs. Opus ran
+the cathode recorder before and after the refactor against one scripted
+SCPI server: every Log line, header, row and wire command identical.
+
+Fixed in 4.38.1 (CHANGELOG has the list): the `finally` that closed the
+file first (Opus, the one real regression of the refactor, and the same in
+the box), the box's overflow in discovery and in `_finite`, non-ASCII box
+names in the Log, the full-reply loop that did not move on, catch-up
+samples shown as live, LOST after three quick misses, the HV recorder
+reconnecting to a wrong instrument every 5 s, the HV file named before it
+existed, no page-side expiry on the Ibox and HV cards, an undimmed box card
+with no number, and the Python and page number formats disagreeing far
+from the rig's range. Tests for each in `tests/test_currentbox.py`,
+`tests/test_kikusui_hv.py` and the two `.cjs` files.
+
+Left, and why:
+- Same-second second Start: the box and HV files are opened "x" and the
+  recorder says STOPPED; the older ADC-file collision, already in
+  directions.
+- Stop joins the three LAN recorders one after another, up to about 4.5 s
+  on the main thread at worst: in directions.
+- A session asked to stop the program now refuses while the HV output is
+  on, though the program cannot zero it: queezz's rule, asked in
+  directions rather than changed.
+- The Program closing line's "outputs to zero" does not name the HV
+  supply, which is left as it was; wording, left.
+- The hide/show pills read `Uhv`/`Ihv` beside cards named "HV V"/"HV I",
+  as the cathode's read `Uc`/`Ic` beside "Cathode V"/"Cathode I".
+- The box has no dummy-hardware gate: intended, now said in the docs and
+  at the start.

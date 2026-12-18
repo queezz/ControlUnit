@@ -1,3 +1,39 @@
+## 4.38.1 — 2026-12-18
+
+Fixes from a two-reviewer code review queezz asked for ("run a full code
+review for bugs and seams, fresh subagents"), of 4.35.0's current box and
+4.38.0's HV supply. Not deployed. 4.35.0 is on the rig; its fixes reach it
+with this.
+
+- **A full disk no longer kills a LAN recorder silently.** 4.38.0's
+  rewritten Kikusui loop closed its file first in its `finally`; a close
+  that failed (the disk full) skipped the rest, so the snapshot never said
+  stopped, the socket stayed open and a queued press was dropped without a
+  line. The current box had the same shape. Both now say STOPPED and end
+  cleanly.
+- **The current box:**
+  - a discovery reply with an impossible port (`1e999`, `true`) is passed
+    over instead of ending the recorder for the run;
+  - a huge number anywhere in a reply is no number;
+  - the box's own name, id and firmware reach the Log as ASCII;
+  - a full reply that does not move the reading on waits before asking
+    again, instead of hundreds of requests a second;
+  - a reading is aged by its sample's own time, so the catch-up after an
+    outage reads stale, not minutes-old values as live;
+  - LOST comes after about ten seconds of silence, as documented, not
+    three quick misses.
+- **The HV supply:** another instrument on its address ends its polling
+  for the run, said once, rather than opening an SCPI connection to it
+  (perhaps the cathode supply) every 5 s. `/api/state` names its file only
+  once it exists.
+- **The page:** the Ibox and HV cards run out to `stale` on their own when
+  no answer comes, as the cathode's always did. A box card with no number
+  is dimmed. The rig and the page write the HV numbers identically.
+- Wording: the idle step-down's Log line names the cathode supply; the
+  stop-timeout lines say a Start before the recorder ends will not read it.
+  The docs give the discovery's two datagrams, the HV cards' "until the
+  program restarts", and the box being read by dummy runs.
+
 ## 4.38.0 — 2026-12-18
 
 queezz, in the Mizuno session, relayed here: "In the meantime, I want to

@@ -26,11 +26,19 @@ function page({seen = false} = {}) {
     const root = {querySelectorAll(selector) {
         return selector.indexOf('data-hv-readout') !== -1 ? cards : [];
     }};
-    const context = vm.createContext({root, paintHidden: () => { repaints += 1; }});
+    const timers = [];
+    const window = {
+        setTimeout: (fn, ms) => { timers.push({fn, ms}); return timers.length; },
+        clearTimeout: (id) => { if (id && timers[id - 1]) timers[id - 1].fn = null; }
+    };
+    const context = vm.createContext({root, window, paintHidden: () => { repaints += 1; }});
     const source = fs.readFileSync(path.join(__dirname, '../controlunit/web/static/js/live.js'), 'utf8');
-    vm.runInContext(source.slice(source.indexOf('    var HV_TAGS'), source.indexOf('    function pollState()')), context);
+    // From the shared expiry helper, which the box's paint defines first.
+    vm.runInContext(source.slice(source.indexOf('    function expiry('), source.indexOf('    function pollState()')), context);
     const [volts, amps] = cards;
-    return {paint: context.paintHV, short: context.shortNumber, volts, amps,
+    return {paint: context.paintHV, short: context.shortNumber, volts, amps, timers,
+        fire: () => { const live = timers.filter((x) => x.fn); const last = live[live.length - 1];
+                      if (last) { const fn = last.fn; last.fn = null; fn(); } return last; },
         absent: () => cards.every((c) => Object.prototype.hasOwnProperty.call(c.attrs, 'data-absent')),
         present: () => cards.every((c) => !Object.prototype.hasOwnProperty.call(c.attrs, 'data-absent')),
         repaints: () => repaints};
@@ -101,4 +109,23 @@ test('simulated readings say so', () => {
     const p = page();
     p.paint({seen: true, status: 'dummy', voltage_v: 0, current_a: 0, output_on: 0});
     assert.equal(p.volts.note.textContent, 'SIM · output off');
+});
+
+test('a fresh reading runs out on the page when no answer follows', () => {
+    const p = page();
+    p.paint({seen: true, status: 'ok', voltage_v: 650, current_a: 0.002, output_on: 1,
+             age_s: 0.4, stale_after_s: 2.0});
+    assert.equal(p.amps.value.textContent, '\u20072');
+    const timer = p.fire();
+    assert.equal(timer.ms, 1600);
+    assert.equal(p.amps.value.textContent, '—');
+    assert.equal(p.amps.note.textContent, 'stale');
+    assert.equal(p.present(), true);
+});
+
+test('the page writes the same digits as the rig\'s own short_number', () => {
+    const p = page();
+    assert.equal(p.short(5e-8, 1000), '0.00005');
+    assert.equal(p.short(1234567, 1), '1234570');
+    assert.equal(p.short(-2.5, 1), '-2.5');
 });

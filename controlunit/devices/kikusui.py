@@ -512,6 +512,9 @@ class KikusuiLogger:
     #: Whether the file waits for the supply's first answer. The cathode's
     #: is opened at Start, as it always was.
     LAZY_FILE = False
+    #: Set on this recorder's own thread to end its polling for the run;
+    #: the cathode's never is.
+    _given_up = False
 
     COLUMNS = (
         "date", "logger_elapsed_s", "query_ms", "voltage_v", "current_a",
@@ -799,6 +802,8 @@ class KikusuiLogger:
                     # No retained voltage/current/output flag is ever reused here.
                     row.update(status=status, error=str(error)[:240])
                     self._poll_failed(error)
+                if self._given_up:
+                    break
                 # The row's time is the measurement's: stamped before the
                 # settings are asked for, so `date` and `query_ms` say
                 # when the volts and amperes were read, not the settings.
@@ -853,7 +858,13 @@ class KikusuiLogger:
             self.message(f"{self.LABEL} recording STOPPED: {error}; {self.DRIVE}")
         finally:
             if target is not None:
-                target.close()
+                # A full disk fails the close's own flush as well; the rest
+                # of this block must still run, as it did when the file was
+                # a `with` (review of 2026-12-18).
+                try:
+                    target.close()
+                except OSError:
+                    pass
             self.client.close()
             self._publish({"status": "stopped"})
             # A press queued in the instant this thread was ending is told so,
@@ -896,7 +907,8 @@ class HVLogger(KikusuiLogger):
 
     def __init__(self, config, adc_path, message, client=None):
         super().__init__(config, adc_path, message, client=client)
-        self._wrong_said = False
+        #: Whether the file exists yet: `/api/state` names it only then.
+        self._opened = False
 
     @staticmethod
     def _client_for(config):
@@ -914,17 +926,34 @@ class HVLogger(KikusuiLogger):
             " at mA the resolution is its meter's, not yet measured",
         ]
 
+    def _open_file(self):
+        opened = super()._open_file()
+        self._opened = True
+        return opened
+
+    def snapshot(self):
+        result = super().snapshot()
+        if not self._opened:
+            result["file"] = ""
+        return result
+
     def _connected_words(self, status):
         return f"{self.LABEL} telemetry connected ({status}): {self.client.identity}"
 
     def _poll_failed(self, error):
-        if not isinstance(error, WrongSupply) or self._wrong_said or self.stopping.is_set():
+        """Another instrument on the address ends this recorder's polling
+        for the run, said once. Asking it again every `retry_s` would open a
+        second SCPI connection to it each time, and when it is the cathode
+        supply, whose recorder holds its own, that is not a thing to keep
+        doing for a whole run. The address is read at Start, so a corrected
+        `kikusui_hv.yml` needs a Stop and a Start anyway."""
+        if not isinstance(error, WrongSupply) or self.stopping.is_set():
             return
-        self._wrong_said = True
+        self._given_up = True
         answered = getattr(self.client, "answered", "") or "nothing readable"
         self.message(
-            f"{self.LABEL} not recorded: {self.config.host} answered as"
-            f" {answered!r} ({error}); check kikusui_hv.yml"
+            f"{self.LABEL} not read further this run: {self.config.host} answered as"
+            f" {ascii(answered)} ({error}); check kikusui_hv.yml, then Stop and Start"
         )
 
     def request_output(self, on):
