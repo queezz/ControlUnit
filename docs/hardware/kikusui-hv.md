@@ -80,7 +80,7 @@ The PWR401H's maximum is 650 V, a little below the 665 V of 17 December.
 
 ```yaml
 host: 10.249.254.31      # the address its DHCP lease gave it, numeric
-serial: AB012345         # optional: the label's serial; given, it must match
+serial: ZJ000100         # optional: the rating plate's serial; given, it must match
 ```
 
 `port`, `interval_s`, `timeout_s` and `retry_s` are the cathode's, with the
@@ -92,8 +92,11 @@ hardware it is never contacted unless the file says `dummy: true`, which
 stands in with zeros marked SIM.
 
 Its address moves with its lease, as the cathode's did. Its mDNS name is
-`PWR401H-<last five digits of the serial>.local`; on the Pi,
-`getent hosts PWR401H-<digits>.local` gives the address. Edit `host:`, then
+the model and the last five digits of the serial. The lab's unit is serial
+**ZJ000100** (Kikusui's rating plate, beside the rear ports, read
+2026-12-18; the institute's asset sticker on the case is not the
+serial), so it answers as `PWR401H-00100.local`. On the Pi,
+`getent hosts PWR401H-00100.local` gives the address. Edit `host:`, then
 Stop and Start acquisition to pick it up.
 
 ## A biased target is work
