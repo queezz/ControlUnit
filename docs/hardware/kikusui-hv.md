@@ -79,7 +79,7 @@ The PWR401H's maximum is 650 V, a little below the 665 V of 17 December.
 `kikusui.yml`, never in git:
 
 ```yaml
-host: 10.249.254.31      # the address its DHCP lease gave it, numeric
+host: 10.249.254.20      # the address its DHCP lease gave it, numeric
 serial: ZJ000100         # optional: the rating plate's serial; given, it must match
 ```
 
@@ -98,6 +98,13 @@ the model and the last five digits of the serial. The lab's unit is serial
 serial), so it answers as `PWR401H-00100.local`. On the Pi,
 `getent hosts PWR401H-00100.local` gives the address. Edit `host:`, then
 Stop and Start acquisition to pick it up.
+
+**Where it is now.** 2026-12-18, about 20:05, read from the Pi:
+`PWR401H-00100.local` resolved to **`10.249.254.20`**. The neighbour table
+gave MAC `00:0f:ce:04:4e:ca`, Kikusui's prefix like the cathode's, and it
+answered ping. The cathode supply was still at `.28`. The Pi had no
+`kikusui_hv.yml` yet, so 4.39.0, deployed at 19:42 that day, leaves the
+supply alone until one is written.
 
 ## A biased target is work
 
