@@ -1,3 +1,36 @@
+## 4.39.0 — 2026-12-18
+
+queezz, reading the analysis of the 2026-12-15 ADC fault: "Known issue
+for that baratron, and when cold or otherwise offset, it can give voltages
+bad for ADC. Needs a hardware safeguard. But software can detect that
+issue, all of ADC jumps and cries. We need to suggest then to look at Bd
+first, Bu second and hint that they may have drifted (cold or something)
+and ADC is spoofed". Not deployed.
+
+- **The Log says when the ADC is spoofed.** One input on a half of the
+  board driven below its ground drags every channel on that half (inputs
+  0-15 or 16-31) to about -0.3 V at the chip. That is what a loose Bd plug did for
+  seventeen minutes on 12-15, and an ion gauge controller switched off
+  for six seconds on 10-07. The reader now watches every scan
+  (`devices/adc_spoof.py`). When three or more channels of a half are
+  below ground in three scans within 5 s, the Log says `ADC spoofed`,
+  names the half and the channels it drags, and says to look at Bd first,
+  then Bu, adding that a Baratron that has drifted or is cold can put out
+  a voltage the ADC cannot take. It reminds every minute, and after 60 s
+  without the signature it says `ADC no longer spoofed` with the clock
+  times, which are the rows to drop. It changes no reading, row or output.
+- `ADC Spoof Suspects: ["Bd", "Bu"]` in `settings.yml`. A rig's own
+  settings file without it gets the half's Baratrons, smallest full scale
+  first: the same order.
+- Replayed over all 1,964,319 rows of `cu_20261214_184707.csv`: one
+  episode, 17:04:36 to 17:21:14 on the 15th, and nothing anywhere else.
+  The first replay, clearing after 30 s, split the fault's last flicker
+  into a second episode; 60 s does not.
+- The watch hands its lines back for the reader to emit and keeps no
+  reference to it. The first version kept the reader's signal: a
+  reference cycle through its QObject, which crashed the full test suite
+  in another test's thread when the cycle collector freed it there.
+
 ## 4.38.1 — 2026-12-18
 
 Fixes from a two-reviewer code review queezz asked for ("run a full code

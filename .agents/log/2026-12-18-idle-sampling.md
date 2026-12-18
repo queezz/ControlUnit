@@ -191,3 +191,8 @@ built. Off-rig, dummy hardware only.
 - **The vault note** has a line in item 5 of "For the next run".
 
 agent: claude
+
+**Correction, later the same day (ADC spoof session).** The file ran at
+0.1 s from 12-15 16:38:29 to 12-17 17:22:13 and at 0.01 s only from 17:22:13
+to 20:18 (and 22 s on 12-15), not 0.01 s for 72 hours; see
+`2026-12-18-adc-spoof.md`. The step-down covers both rates.

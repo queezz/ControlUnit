@@ -14,6 +14,7 @@ The box exists. It sits in a multi-chamber plasma lab. It is used today.
 | Function | State |
 |---|---|
 | ADC acquisition via I²C (AIO-32/0RA-IRC, 10 Hz) | **live** |
+| ADC spoof warning: half the board held below ground | **built** (4.39.0, not yet on the rig); the Log says so, names Bd then Bu to check, and says when it clears; [channel map](docs/hardware/channel-map.md#when-half-the-board-reads-below-ground) |
 | MFC gas control — H₂ + O₂ via DAC8532 | **live** |
 | Plasma current PID via galvanically isolated MCP4725 | **live** (Apr 2026) |
 | GPIO sync signal for external loggers (QMS, others) | **live** |

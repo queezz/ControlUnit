@@ -12,6 +12,7 @@ import time, datetime
 from PyQt5 import QtCore
 
 from controlunit.devices.adc_setter import AIO_32_0RA_IRC as adc
+from .adc_spoof import SpoofWatch
 from .cathode_loop import CathodeLoop
 from .device import DeviceThread
 from .timing import SampleClock, TimingDiagnostics
@@ -253,6 +254,11 @@ class ADC(DeviceThread):
         self._slowest_channel = ("none", 0.0)
         self._last_sample_clock = None
         self._hall_reference_invalid = False
+        #: Half the board held below its ground, said in the Log while it
+        #: lasts (`adc_spoof`); None once it has failed and been set aside.
+        #: It returns its lines rather than holding `send_message`, which
+        #: would tie this QObject into a reference cycle.
+        self._spoof = SpoofWatch(self.config)
 
         self.connect_signals()
 
@@ -790,9 +796,29 @@ class ADC(DeviceThread):
             if self._abort or voltages is None:
                 return False
             self._note_read_recovered()
+            self._watch_spoof(voltages)
             self.hold_voltages(voltages)
             return True
         return False
+
+    def _watch_spoof(self, voltages):
+        """Give every scan, an averaged period's inner ones included, to the
+        watch for half the board held below its ground (2026-12-15). It only
+        speaks; if it ever fails it is set aside, once, and the reading goes
+        on."""
+        if self._spoof is None:
+            return
+        try:
+            lines = self._spoof.observe(voltages)
+        except Exception as error:
+            self._spoof = None
+            self.send_message.emit(
+                f"ADC spoof watch stopped for this run: {error!r}; readings"
+                " are not affected"
+            )
+            return
+        for line in lines:
+            self.send_message.emit(line)
 
     def _note_read_failure(self, error):
         now = time.monotonic()

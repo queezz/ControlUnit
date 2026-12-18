@@ -128,7 +128,9 @@ holds what is still undecided or unbuilt.
   locally, not pushed or pulled; 4.37.0 (the idle step-down of fast
   sampling, `.agents/log/2026-12-18-idle-sampling.md`) sits on top and
   goes with it, and 4.38.0 and 4.38.1 (the HV supply, read only, inert without
-  `kikusui_hv.yml`; `.agents/log/2026-12-18-hv-kikusui.md`) on that. After the deploy, the rig's Log should show one
+  `kikusui_hv.yml`; `.agents/log/2026-12-18-hv-kikusui.md`) on that, and
+  4.39.0 (the spoofed-ADC warning, `.agents/log/2026-12-18-adc-spoof.md`)
+  on top; master is pushed up to 4.38.1. After the deploy, the rig's Log should show one
   "ADC sampling 0.01 s -> 10 s" line half an hour after a run's outputs
   are off, and a "back to" line when the next run's supply comes on. With it, the students' test from the
   vault note "Ip oscillations under the PID 2026-12-17": when Ip swings,
@@ -157,9 +159,18 @@ holds what is still undecided or unbuilt.
   wire named, and `current_<stamp>.csv` stands beside that run's
   `cu_<stamp>.csv`.
 
-- Put a series resistor in each ion gauge line at the ADC input, so a
-  controller switched off cannot drag the board's upper half with it —
-  owner work pending. Read from `cu_20261007_170858.csv` (queezz,
+- Put a series resistor in each input of the board's upper half (16-31),
+  not only the ion gauge lines, so no one line can drag the rest — owner
+  work pending. A second cause since: on 2026-12-15, 17:04:36 to 17:21:14,
+  a loose Bd plug clamped the whole upper half at -0.3 V for seventeen
+  minutes (vault note "ADC upper half clamped by the Bd line 2026-12-15").
+  queezz, 2026-12-18: "Known issue for that baratron, and when cold or
+  otherwise offset, it can give voltages bad for ADC. Needs a hardware
+  safeguard." 4.39.0 only says so in the Log; this stops it. Look too at
+  the Bd cable and connector: Bd swings by 0.14 V every 100 s on every
+  day of `cu_20261214_184707.csv`, seated or not, which says its common
+  or signal return carries something. The October reading follows.
+  Read from `cu_20261007_170858.csv` (queezz,
   2026-10-07 17:28: "Turning off the IG made a huge jump in Bu signal"):
   when the upstream IG controller was switched off its output, on
   channel 16, fell to −1.56 V, 1.5 V below the ADS1115's negative limit,

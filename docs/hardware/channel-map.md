@@ -31,6 +31,61 @@ Do not expect hardware build notes here.
 | `T` | Membrane temperature | Now read off-Pi (NI on Windows). Channel definition remains. |
 | `QMS_signal` | Sync trigger state | Boolean — logs whether GPIO sync is active during each row |
 
+## When half the board reads below ground
+
+The ADC board is two 16-way multiplexers into one ADS1115: inputs 0-15
+(`Ip`, `Vhall`, `Ci`, `Cv`) into its AIN0, inputs 16-31 (`Pu2`, `Bu`, `Bd`,
+`Pd`, `Pu`, `MFC2`, `MFC1`) into AIN1, each scaled by 10/49 on the way to
+the chip. An input driven more than about 0.3 V below the board's ground at
+the chip, about 1.5 V in the rig's own volts, turns the protection on its
+half on, and every channel on that half reads wrong together. They are pulled
+toward -0.3 V at the chip whichever is selected, so the gain-1 Baratrons
+clip at -1.254 V, the MFC readbacks sit at -1.60 V and the ion gauges at
+-1.48 V. The other half reads a few tens of millivolts low; `Vhall` low
+makes `Ip_c` read high. Neither a reference nor a ground shared by the whole
+board would split the channels that way.
+
+It has happened twice:
+
+| When | How long | Cause | Vault note |
+| --- | --- | --- | --- |
+| 2026-10-07 | six seconds | an ion gauge controller switched off | "Bu dip when the IG controller is switched off 2026-10-07" |
+| 2026-12-15 | seventeen minutes, 17:04:36 to 17:21:14 | a loose Bd plug | "ADC upper half clamped by the Bd line 2026-12-15" |
+
+The sampling setting plays no part: every channel is read the same way at
+every setting.
+
+The owner, 2026-12-18: "Known issue for that baratron, and when cold or
+otherwise offset, it can give voltages bad for ADC. Needs a hardware
+safeguard. But software can detect that issue, all of ADC jumps and cries.
+We need to suggest then to look at Bd first, Bu second and hint that they
+may have drifted (cold or something) and ADC is spoofed".
+
+Since 4.39.0 the reader watches every scan, an averaged period's inner ones
+included (`devices/adc_spoof.py`). It only speaks: no reading, row or
+output changes.
+
+- **When it fires:** three or more channels of one half are below -0.1 V
+  at the chip (-0.49 V at the input) in the same scan, in three scans
+  within 5 s.
+- **What the Log says:** `ADC spoofed`, which half, the channels it drags,
+  and what to look at first. `ADC Spoof Suspects` in the settings names
+  those, Bd then Bu; a rig settings file without the key gets the half's
+  Baratrons, smallest full scale first, which is the same order. It adds a
+  hint that a Baratron that has drifted or is cold can do this, and that
+  an ion gauge controller switched off does it for a few seconds.
+- **While it lasts:** a reminder every minute.
+- **When it ends:** after 60 s without it, `ADC no longer spoofed` with
+  the clock times it began and ended, which are the rows to drop.
+
+Replayed over all 1,964,319 rows of `cu_20261214_184707.csv` (12-14 to
+12-17), it fired at 17:04:36.5 on the 15th and cleared at 17:22:14, and
+nowhere else; that includes `MFC1` reading -1.17 V on its own at 18:19, which is its
+own signal.
+
+The safeguard that stops it is hardware: a series resistor on each input of
+that half, with Schottky clamps if needed (`.agents/directions.md`).
+
 ## Gauges follow the Diagram
 
 queezz, 2026-11-13: "Gauge left off, maybe we sync from the journal? Why

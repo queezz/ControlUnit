@@ -184,6 +184,16 @@ ADC Channels:
     Description: "cathode volt"
     Conversion Function: "cathode volt"
 
+# Which channels the Log names first when one half of the ADC board is held
+# below its ground and every channel on it reads wrong (the board's inputs
+# 0-15 and 16-31 each share one multiplexer). Bd's Baratron did it for 17
+# minutes on 2026-12-15 through a loose plug; queezz, 2026-12-18: "Known
+# issue for that baratron, and when cold or otherwise offset, it can give
+# voltages bad for ADC ... look at Bd first, Bu second". Only those on the
+# spoofed half are named. A settings file without this key names that
+# half's Baratrons, the smallest full scale first. See devices/adc_spoof.py.
+ADC Spoof Suspects: ["Bd", "Bu"]
+
 ADC Additional Columns:
   - "date"
   - "time"

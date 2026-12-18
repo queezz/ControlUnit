@@ -95,6 +95,14 @@ How this file is kept:
   Stop asks first, so a Stop pressed there does nothing. Send what the
   button sends (`POST /api/acquisition/stop`) from the page itself, under the
   same control.
+- **Never keep a QObject's own bound signal or method on a helper it
+  holds.** On 2026-12-18, 4.39.0's first `SpoofWatch` kept the reader's
+  `send_message.emit`. That made a reference cycle through the reader's
+  QObject, which only Python's cycle collector frees, on whatever thread
+  runs it next. The full suite crashed with an access violation inside
+  `test_pi_health`'s thread, while every file passed alone. On the rig the
+  same thread could be a LAN recorder's or the web server's. Let the helper
+  return what it has to say, and let the QObject emit it.
 
 ## Reaching the rig and the network
 
