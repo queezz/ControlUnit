@@ -79,6 +79,21 @@ that 665 V (12-17) is above the PWR401H's 650 V is in the docs page.
   program drives or the cathode supply; whether the HV's output should
   count is asked in directions.
 
+## Counted in both (the same day)
+
+Asked whether the HV output should count as "outputs live" and as work for
+the idle step-down, queezz: "Count it in both". One change does both:
+`live_outputs` (`controlunit/web/status.py`) names `HV supply` after the
+four driven outputs while `hv` is fresh and reads `output_on: 1`, and
+`MainApp._idle_busy` already asks `live_outputs`. Only a fresh reading of
+on counts, unlike the cathode supply, where not knowing is work: the HV
+supply is switched off when unused, so out of sight is nearly always off,
+and counting it would keep a rig with it powered down at fast sampling for
+good. AGENTS.md's pull rule now names it. The idle Log line says "supply
+outputs off" and "a supply's output" rather than the cathode's alone. Four
+more tests in `tests/test_kikusui_hv.py`. Kept in 4.38.0: nothing of it had
+left this machine.
+
 ## Checks
 
 - `tests/test_kikusui_hv.py` (27): the config; nothing written (the

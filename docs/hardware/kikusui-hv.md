@@ -43,6 +43,7 @@ hand-typed address did to the cathode supply in November.
   which is where the serial can be read if nobody has yet. After that an
   outage is the cathode's: one `unavailable` row, LOST after three misses,
   BACK after a LOST.
+- **A biased target counts as work:** see below.
 - **On the screens once it has answered.** The web strip gains two cards
   at its end, **HV V** and **HV I**, in their own magenta pen (`HV_PEN`).
   The Qt window's value browser gains `Uhv` and `Ihv`. Before the supply
@@ -82,10 +83,25 @@ Its address moves with its lease, as the cathode's did. Its mDNS name is
 `getent hosts PWR401H-<digits>.local` gives the address. Edit `host:`, then
 Stop and Start acquisition to pick it up.
 
+## A biased target is work
+
+queezz, 2026-12-18, asked whether the HV output should count in the rig's
+state and in the idle step-down: "Count it in both". While its telemetry
+reads the output **on**, `HV supply` is among the live outputs: the Live
+tab's left pill says `outputs live`, `/api/health` says
+`outputs live: HV supply`, and a session about to pull refuses (AGENTS.md).
+The idle step-down asks the same list, so fast sampling is not slowed while
+the target is biased, and comes back to the person's rate when the output
+reads on (`ADC sampling back to ...: outputs live: HV supply`).
+
+Only a fresh reading of on counts. The supply is switched off when the
+target is not biased, and a switched-off supply is one the LAN cannot see,
+so "not known" is nearly always "off" here; counted as work, a rig with
+the supply powered down would never step down. The cathode supply is the
+other way round, because the plasma-current loop and the filament depend
+on it. And it is known only while acquiring, like the cathode's: with
+nothing recording, the state cannot say whether the target is biased.
+
 ## What it does not do yet
 
-- `operating.state` and `/api/health`'s `outputs live:` name only what this
-  program drives. The HV supply's output reading on does not make the rig
-  "outputs live", and idle sampling does not count it as work. Whether it
-  should is queezz's call (see `.agents/directions.md`).
 - No HV curve on the charts, and nothing on the folded line.

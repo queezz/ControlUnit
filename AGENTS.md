@@ -113,9 +113,11 @@ curl http://pihti:4187/api/health
 The `detail` says one of three things. `idle, not recording` is stopped, and
 a pull may go ahead. `acquiring …` is a run in progress: do not pull, and
 say so — the restart is queezz's to schedule. Anything containing `outputs
-live:` means gas or the cathode is holding something, recording or not:
+live:` means gas or the cathode is holding something, recording or not, or
+(from 4.38.0, seen only while recording) the HV supply's output is on:
 **refuse the pull**, name the outputs the report listed, and leave the rig
-alone until a person has turned them off at the rig or from the Control tab.
+alone until a person has turned them off at the rig or from the Control tab,
+the HV supply at its own panel.
 The same three states are the left pill at the head of the Live tab, and
 `/api/state` carries them as `operating.state` and `operating.outputs`.
 

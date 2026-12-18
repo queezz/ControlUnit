@@ -23,6 +23,12 @@ deployed, like 4.36.0 and 4.37.0.
   value browser `Uhv` and `Ihv`. HV I is in mA, and both are written in the
   fewest digits that keep the supply's own answer, because its meter is
   built for amperes and its resolution at 1 to 3 mA is not yet measured.
+- **A biased target is work.** queezz, asked whether the HV output should
+  count in the rig's state and the idle step-down: "Count it in both".
+  While fresh telemetry reads its output on, `HV supply` is a live output:
+  the pill and `/api/health` say `outputs live`, a session refuses to pull,
+  and fast sampling is not stepped down. A supply out of the LAN's sight
+  does not count: switched off, it is unreachable.
 - The cathode recorder is unchanged in what it writes and says; its
   Log wording, file prefix and identity check are now class attributes the
   HV recorder overrides. [The HV supply over LAN](../docs/hardware/kikusui-hv.md).

@@ -406,3 +406,75 @@ def test_no_file_on_the_pi_starts_nothing_and_says_nothing(monkeypatch, tmp_path
     main_module.MainApp._start_hv_logging(app)
     assert app._hv_logger is None
     assert said == ["HV Kikusui not read: dummy hardware never contacts the supply"]
+
+
+# -- a biased target is work (queezz, 2026-12-18: "Count it in both") ----------
+
+
+def hv_reading(output_on, status="ok"):
+    return {"seen": True, "status": status, "output_on": output_on, "voltage_v": 650.0,
+            "current_a": 0.002, "age_s": 0.1, "stale_after_s": 2.0}
+
+
+def test_the_hv_output_on_makes_the_rig_outputs_live():
+    from controlunit.web import status as status_module
+    from controlunit.web.status import health_body
+
+    rig = RigStatus(channels=9, sampling=0.1)
+    rig.set_acquiring(True)
+    rig.record_hv(hv_reading(1))
+    snapshot = rig.read()
+    assert status_module.live_outputs(snapshot) == ["HV supply"]
+    assert status_module.operating_state(snapshot) == "outputs live"
+    assert "outputs live: HV supply" in health_body(rig, __version__)["detail"]
+    body = state_body(rig, __version__)
+    assert body["operating"] == {"state": "outputs live", "outputs": ["HV supply"]}
+    # After the four this program drives.
+    rig.record_setpoints(mfc1_v=1200)
+    assert status_module.live_outputs(rig.read()) == ["gas flow H₂", "HV supply"]
+
+
+@pytest.mark.parametrize("reading", [
+    hv_reading(0),                          # read off
+    hv_reading(1, status="unavailable"),    # switched off, or its LAN down
+    hv_reading(1, status="stopped"),        # the run ended
+    {"seen": False, "status": "idle"},      # no HV supply on this rig
+])
+def test_only_a_fresh_reading_of_on_counts(reading):
+    from controlunit.web import status as status_module
+
+    rig = RigStatus()
+    rig.set_acquiring(True)
+    rig.record_hv(reading)
+    assert status_module.live_outputs(rig.read()) == []
+    assert status_module.operating_state(rig.read()) == "measuring"
+
+
+def test_a_stale_reading_of_on_does_not_count():
+    from controlunit.web import status as status_module
+
+    clock = types.SimpleNamespace(now=100.0)
+    rig = RigStatus(clock=lambda: clock.now)
+    rig.record_hv(hv_reading(1))
+    assert status_module.live_outputs(rig.read()) == ["HV supply"]
+    clock.now += 5
+    assert status_module.live_outputs(rig.read()) == []
+
+
+def test_a_biased_target_is_work_for_the_idle_step_down():
+    pytest.importorskip("PyQt5")
+    from controlunit.main import MainApp
+
+    rig = RigStatus()
+    app = types.SimpleNamespace(
+        _cathode_output_state=lambda: 0, web_status=rig, _latest_ip=0.0,
+        _lit_above=lambda: 0.1, _reader_lost_since=None,
+    )
+    rig.record_hv(hv_reading(1))
+    assert MainApp._idle_busy(app) == "outputs live: HV supply"
+    rig.record_hv(hv_reading(0))
+    assert MainApp._idle_busy(app) == ""
+    # A supply switched off is out of the LAN's sight: for this one, not
+    # known is not work, or a rig with it powered down would never slow.
+    rig.record_hv(hv_reading(1, status="unavailable"))
+    assert MainApp._idle_busy(app) == ""

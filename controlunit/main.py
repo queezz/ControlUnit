@@ -2715,8 +2715,8 @@ class MainApp(QtCore.QObject, UIWindow):
                 minutes = self._idle_sampling.idle_after / 60.0
                 self.log_message(
                     f"ADC sampling {chosen:g} s -> {said[1]:g} s: the rig has been"
-                    f" idle for {minutes:g} min (supply output off, no plasma,"
-                    f" no output set). {chosen:g} s comes back as soon as the"
+                    f" idle for {minutes:g} min (supply outputs off, no plasma,"
+                    f" no output set). {chosen:g} s comes back as soon as a"
                     " supply's output is on, an output is set or the plasma lights"
                 )
             else:

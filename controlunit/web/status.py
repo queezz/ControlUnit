@@ -827,6 +827,9 @@ OPERATING_STOPPED = "stopped"
 OPERATING_MEASURING = "measuring"
 OPERATING_LIVE = "outputs live"
 
+#: The HV supply among the live outputs, after the four this program drives.
+HV_OUTPUT = "HV supply"
+
 
 def live_outputs(snapshot):
     """Which of the rig's outputs are holding something other than zero.
@@ -844,6 +847,15 @@ def live_outputs(snapshot):
             continue
         if value:
             live.append(words)
+    # The HV bias supply's own output, which this program reads and never
+    # sets (queezz, 2026-12-18, asked whether it should count here and in
+    # the idle step-down: "Count it in both"). Only a fresh reading of on
+    # counts: the supply is switched off when the target is not biased,
+    # and a switched-off supply is one the LAN cannot see, so "not known"
+    # here is nearly always "off". The idle step-down asks this same list.
+    hv = snapshot.get("hv") or {}
+    if hv.get("status") in ("ok", "dummy") and hv.get("output_on") == 1:
+        live.append(HV_OUTPUT)
     return live
 
 

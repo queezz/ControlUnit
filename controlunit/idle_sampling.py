@@ -9,8 +9,11 @@ operator's to choose. So the rate is changed only while nothing at all is
 being worked, and given back as soon as anything is:
 
 - idle is the cathode supply's own output read *off* by fresh telemetry, no
-  output holding anything (gas, the cathode drive, the PID), and Ip read and
-  not above the current that calls a discharge lit;
+  output holding anything (gas, the cathode drive, the PID, and from 4.38.0
+  the HV supply's output read *on*), and Ip read and not above the current
+  that calls a discharge lit. The HV supply counts only when read on: a
+  switched-off supply is out of the LAN's sight, so its "not known" is
+  not work (queezz, 2026-12-18: "Count it in both");
 - anything not known counts as work: telemetry lost or stale, a reader that
   stopped delivering, Ip not read. Nothing is slowed on missing data;
 - after `IDLE_AFTER_S` of that without a break, a rate faster than

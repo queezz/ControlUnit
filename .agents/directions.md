@@ -111,18 +111,6 @@ holds what is still undecided or unbuilt.
   ungated safety press, kept out of Stop all outputs unless he says so.
   Safe default: read only, as built.
 
-- Should the HV supply's output reading on count as "outputs live" in
-  `/api/health` and the pills, and as work for the idle step-down? — the
-  owner's call, asked 2026-12-18. Today `live_outputs` names only what
-  this program drives, and `idle_sampling` reads only the cathode supply,
-  so a biased target with everything else off is "measuring" and may be
-  stepped down to 10 s. Stakes: counted, a session about to pull would
-  refuse while the target is biased (the 650 V is what a restart must not
-  surprise), at the price of the HV telemetry being known only while
-  acquiring; not counted, a pull and a slow rate can come with 650 V on.
-  Recommendation: count it, while its telemetry is fresh, in both. Safe
-  default: not counted, as built.
-
 ## Work only queezz can do
 
 - Deploy 4.36.0, the slower PID, and read the first run on it — owner

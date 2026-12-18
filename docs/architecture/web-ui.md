@@ -330,7 +330,8 @@ measured, and a readout with a baseline held says `zeroed` beside its name.
 
     **Two pills at the head of the column, and no third.** The left one is
     the apparatus — `stopped`, `measuring`, or `outputs live` with the
-    outputs named beside it — and the right one is how fresh the numbers
+    outputs named beside it (from 4.38.0 `HV supply` among them while its
+    telemetry reads its output on) — and the right one is how fresh the numbers
     below are: `live`, `stale` (no sample for five sampling periods, never
     less than two seconds) or `idle` (acquisition off). They state; the
     right rail's *Reading this page* card explains them once, for the whole
